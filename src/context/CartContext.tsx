@@ -148,7 +148,10 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
 
   const setLastOrder = (order: Order) => {
       setLastOrderState(order);
-      saveDataToLocalStorage('lastOrder', order);
+      // LGPD: no aparelho fica só o resumo do pedido, sem CPF, telefone e endereço
+      // (o navegador pode ser compartilhado). Os dados completos ficam só em memória.
+      const { customer, ...rest } = order as any;
+      saveDataToLocalStorage('lastOrder', { ...rest, customer: { name: customer?.name ? String(customer.name).split(' ')[0] : '' } });
   }
 
   return (

@@ -56,6 +56,11 @@ const settingsSchema = z.object({
   commercialHourStart: z.string().optional(),
   commercialHourEnd: z.string().optional(),
   solicitationsTrashRetentionDays: z.coerce.number().int().min(1).max(365).optional(),
+  companyLegalName: z.string().optional(),
+  cnpj: z.string().optional().refine((v) => !v || onlyDigits(v).length === 14, 'CNPJ deve ter 14 dígitos.'),
+  storeEmail: z.string().email('E-mail inválido.').optional().or(z.literal('')),
+  privacyOfficer: z.string().optional(),
+  privacyEmail: z.string().email('E-mail inválido.').optional().or(z.literal('')),
 });
 
 const asaasSchema = z.object({
@@ -185,6 +190,11 @@ export default function ConfiguracaoPage() {
       commercialHourStart: '08:00',
       commercialHourEnd: '18:00',
       solicitationsTrashRetentionDays: 30,
+      companyLegalName: '',
+      cnpj: '',
+      storeEmail: '',
+      privacyOfficer: '',
+      privacyEmail: '',
     },
   });
 
@@ -204,6 +214,11 @@ export default function ConfiguracaoPage() {
         commercialHourStart: settings.commercialHourStart || '08:00',
         commercialHourEnd: settings.commercialHourEnd || '18:00',
         solicitationsTrashRetentionDays: settings.solicitationsTrashRetentionDays || 30,
+        companyLegalName: settings.companyLegalName || '',
+        cnpj: settings.cnpj || '',
+        storeEmail: settings.storeEmail || '',
+        privacyOfficer: settings.privacyOfficer || '',
+        privacyEmail: settings.privacyEmail || '',
       });
       setLocalZones(settings.deliveryZones ? JSON.parse(JSON.stringify(settings.deliveryZones)) : []);
     }
@@ -516,6 +531,79 @@ export default function ConfiguracaoPage() {
                   </FormItem>
                 )}
               />
+              <div className="rounded-lg border p-4 space-y-4">
+                <div>
+                  <h3 className="font-semibold">Dados legais da empresa</h3>
+                  <p className="text-sm text-muted-foreground">Aparecem no rodapé e nas políticas do site. A lei do e-commerce (Decreto 7.962/2013) exige razão social, CNPJ, endereço e contato.</p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <FormField
+                    control={form.control}
+                    name="companyLegalName"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Razão social</FormLabel>
+                        <FormControl>
+                          <Input placeholder="Ex: ADC Móveis e Eletros LTDA" {...field} value={field.value ?? ''} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="cnpj"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>CNPJ</FormLabel>
+                        <FormControl>
+                          <Input placeholder="00.000.000/0000-00" {...field} value={field.value ?? ''} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="storeEmail"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>E-mail de atendimento</FormLabel>
+                        <FormControl>
+                          <Input placeholder="contato@sualoja.com.br" {...field} value={field.value ?? ''} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="privacyOfficer"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Encarregado de dados (LGPD)</FormLabel>
+                        <FormControl>
+                          <Input placeholder="Nome da pessoa ou setor responsável" {...field} value={field.value ?? ''} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="privacyEmail"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>E-mail para pedidos de privacidade (LGPD)</FormLabel>
+                        <FormControl>
+                          <Input placeholder="privacidade@sualoja.com.br" {...field} value={field.value ?? ''} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 <FormField
                   control={form.control}

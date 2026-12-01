@@ -2,6 +2,17 @@
 
 import { db } from '@/lib/db';
 import type { StoreSettings } from '@/lib/types';
+import { getSession } from '@/lib/session';
+import { requireManagement } from '@/lib/auth-guard';
+
+const STAFF_ROLES = ['admin', 'gerente', 'vendedor', 'vendedor_externo', 'vendedor_cobranca'];
+
+/** Campos que nunca podem sair para o navegador de um visitante. */
+const SECRET_SETTINGS_KEYS: (keyof StoreSettings)[] = ['wapiInstance', 'wapiToken'];
+
+function authFailure(error: any) {
+    return { success: false as const, error: error?.message || 'Permissão negada.' };
+}
 
 const initialSettings: StoreSettings = {
     storeName: 'Minha Loja',
@@ -22,14 +33,26 @@ export async function getSettingsAction() {
             where: { key: 'storeSettings' }
         });
         const remote = result ? (result.value as unknown as Partial<StoreSettings>) : {};
+        const data: StoreSettings = { ...initialSettings, ...remote };
 
-        return { success: true, data: { ...initialSettings, ...remote } };
+        // Esta ação é chamada pela vitrine pública. Antes ela devolvia o token
+        // da API de WhatsApp para qualquer visitante.
+        const session = await getSession();
+        const isStaff = !!session?.userId && STAFF_ROLES.includes(session.role);
+        if (!isStaff) {
+            for (const key of SECRET_SETTINGS_KEYS) delete (data as any)[key];
+        }
+
+        return { success: true, data };
     } catch (error: any) {
         return { success: false, error: error.message };
     }
 }
 
 export async function updateSettingsAction(newSettings: StoreSettings) {
+    try {
+        await requireManagement();
+    } catch (e) { return authFailure(e); }
     try {
         await db.config.upsert({
             where: { key: 'storeSettings' },
@@ -44,6 +67,9 @@ export async function updateSettingsAction(newSettings: StoreSettings) {
 
 export async function getAsaasSettingsAction() {
     try {
+        await requireManagement();
+    } catch (e) { return authFailure(e); }
+    try {
         const result = await db.config.findUnique({
             where: { key: 'asaasSettings' }
         });
@@ -54,6 +80,9 @@ export async function getAsaasSettingsAction() {
 }
 
 export async function updateAsaasSettingsAction(settings: any) {
+    try {
+        await requireManagement();
+    } catch (e) { return authFailure(e); }
     try {
         await db.config.upsert({
             where: { key: 'asaasSettings' },
@@ -68,6 +97,9 @@ export async function updateAsaasSettingsAction(settings: any) {
 
 export async function getCustomerCodeCounterAction() {
     try {
+        await requireManagement();
+    } catch (e) { return authFailure(e); }
+    try {
         const result = await db.config.findUnique({
             where: { key: 'customerCodeCounter' }
         });
@@ -80,6 +112,9 @@ export async function getCustomerCodeCounterAction() {
 }
 
 export async function updateCustomerCodeCounterAction(value: number) {
+    try {
+        await requireManagement();
+    } catch (e) { return authFailure(e); }
     try {
         const next = { lastNumber: value };
         await db.config.upsert({

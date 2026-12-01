@@ -27,10 +27,10 @@ export default function CustomerLoginPage() {
   const isLoading = authIsLoading || dataIsLoading;
 
   return (
-    <div className="flex items-center justify-center min-h-screen bg-muted/30">
+    <main className="flex items-center justify-center min-h-screen bg-muted/30">
       <Card className="w-full max-w-sm shadow-xl">
         <CardHeader className="text-center">
-          <User className="mx-auto h-12 w-12 text-primary mb-4" />
+          <User className="mx-auto h-12 w-12 text-primary mb-4" aria-hidden="true" />
           <CardTitle className="text-2xl">Área do Cliente</CardTitle>
           <CardDescription>Acesse seus pedidos e informações.</CardDescription>
         </CardHeader>
@@ -41,6 +41,7 @@ export default function CustomerLoginPage() {
                 <Input
                     id="cpf"
                     type="text"
+                    autoComplete="username"
                     placeholder="000.000.000-00"
                     value={cpf}
                     onChange={(e) => setCpf(maskCpf(e.target.value))}
@@ -55,6 +56,7 @@ export default function CustomerLoginPage() {
                     <Input
                         id="password"
                         type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
                         placeholder="Sua senha de acesso"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
@@ -65,7 +67,8 @@ export default function CustomerLoginPage() {
                         type="button"
                         onClick={() => setShowPassword(v => !v)}
                         className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
-                        tabIndex={-1}
+                        aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                        aria-pressed={showPassword}
                     >
                         {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
@@ -76,12 +79,16 @@ export default function CustomerLoginPage() {
                 <Button type="submit" className="w-full" disabled={isLoading}>
                     {isLoading ? 'Carregando...' : 'Entrar'}
                 </Button>
+                <p className="text-xs text-center text-muted-foreground">
+                    Esqueceu a senha? Fale com a loja pelo WhatsApp. Veja como cuidamos dos seus dados na{' '}
+                    <Link href="/politica-de-privacidade" className="text-primary underline">Política de Privacidade</Link>.
+                </p>
                 <Button variant="link" size="sm" className="text-muted-foreground" asChild>
                     <Link href="/">Voltar para a loja</Link>
                 </Button>
             </CardFooter>
         </form>
       </Card>
-    </div>
+    </main>
   );
 }

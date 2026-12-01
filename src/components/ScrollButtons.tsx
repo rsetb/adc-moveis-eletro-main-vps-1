@@ -44,6 +44,8 @@ export default function ScrollButtons() {
                 showScrollDown ? 'opacity-100 scale-100' : 'opacity-0 scale-0 pointer-events-none'
             )}
             aria-label="Descer para o final da página"
+            tabIndex={showScrollDown ? 0 : -1}
+            aria-hidden={!showScrollDown}
         >
             <ArrowDown className="h-6 w-6" />
         </Button>
@@ -54,6 +56,8 @@ export default function ScrollButtons() {
                 showScrollTop ? 'opacity-100 scale-100' : 'opacity-0 scale-0 pointer-events-none'
             )}
             aria-label="Ir para o topo da página"
+            tabIndex={showScrollTop ? 0 : -1}
+            aria-hidden={!showScrollTop}
         >
             <ArrowUp className="h-6 w-6" />
         </Button>

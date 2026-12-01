@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { MapPin, Phone, Clock, ShieldCheck } from 'lucide-react';
+import { MapPin, Phone, Clock, ShieldCheck, Mail } from 'lucide-react';
+import { LEGAL_LINKS, formatCnpj } from './legal/LegalPage';
 import { useSettings } from '@/context/SettingsContext';
 import { useData } from '@/context/DataContext';
 import Logo from './Logo';
@@ -22,13 +23,13 @@ export default function Footer() {
 
   return (
     <footer className="bg-card border-t print-hidden mt-8">
-      <div className="container mx-auto px-4 py-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 text-sm text-foreground/80">
+      <div className="container mx-auto px-4 py-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-8 text-sm text-foreground/80">
         <div className="flex flex-col gap-3">
           <div className="w-fit"><Logo /></div>
-          <p className="leading-relaxed">Os melhores produtos com os melhores preços e condições de pagamento.</p>
-          <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            <ShieldCheck className="h-4 w-4 text-primary" /> Compra segura e garantida
-          </span>
+          <p className="leading-relaxed">Móveis e eletrodomésticos com crediário próprio e entrega da loja.</p>
+          <Link href="/politica-de-privacidade" className="flex items-center gap-2 text-xs text-muted-foreground hover:text-primary">
+            <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" /> Seus dados protegidos conforme a LGPD
+          </Link>
         </div>
 
         <div className="flex flex-col gap-2.5">
@@ -41,6 +42,11 @@ export default function Footer() {
           {settings.storePhone && (
             <a href={`tel:${settings.storePhone.replace(/\D/g, '')}`} className="flex items-center gap-2 hover:text-primary">
               <Phone className="h-4 w-4 text-primary" /> {settings.storePhone}
+            </a>
+          )}
+          {settings.storeEmail && (
+            <a href={`mailto:${settings.storeEmail}`} className="flex items-center gap-2 hover:text-primary break-all">
+              <Mail className="h-4 w-4 text-primary flex-shrink-0" aria-hidden="true" /> {settings.storeEmail}
             </a>
           )}
           {settings.commercialHourStart && settings.commercialHourEnd && (
@@ -64,6 +70,16 @@ export default function Footer() {
           )}
         </div>
 
+        <div className="flex flex-col gap-2">
+          <h3 className="font-bold text-foreground">Institucional</h3>
+          <ul className="flex flex-col gap-1.5">
+            {LEGAL_LINKS.map(l => (
+              <li key={l.href}><Link href={l.href} className="hover:text-primary">{l.label}</Link></li>
+            ))}
+            <li><Link href="/area-cliente/login" className="hover:text-primary">Área do Cliente</Link></li>
+          </ul>
+        </div>
+
         {categories.length > 0 && (
           <div className="flex flex-col gap-2">
             <h3 className="font-bold text-foreground">Departamentos</h3>
@@ -75,14 +91,18 @@ export default function Footer() {
                   </Link>
                 </li>
               ))}
-              <li><Link href="/area-cliente/login" className="hover:text-primary">Área do Cliente</Link></li>
             </ul>
           </div>
         )}
       </div>
 
-      <div className="bg-blue-900 text-blue-100 text-xs text-center px-4 py-3 pb-20 md:pb-3">
-        © {year} {settings.storeName || 'Catálogo Pro'}. Todos os direitos reservados.
+      <div className="bg-blue-900 text-blue-100 text-xs text-center px-4 py-3 pb-20 md:pb-3 space-y-1">
+        <p>
+          {settings.companyLegalName || settings.storeName || 'Catálogo Pro'}
+          {settings.cnpj ? ` · CNPJ ${formatCnpj(settings.cnpj)}` : ''}
+          {fullAddress ? ` · ${fullAddress}` : ''}
+        </p>
+        <p>© {year} {settings.storeName || 'Catálogo Pro'}. Todos os direitos reservados.</p>
       </div>
     </footer>
   );

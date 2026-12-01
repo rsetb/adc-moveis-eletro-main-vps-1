@@ -24,6 +24,12 @@ export type StoreSettings = {
   wapiInstance?: string;
   wapiToken?: string;
   deliveryZones?: DeliveryZone[];
+  /** Dados legais exibidos no rodapé e nas políticas (Decreto 7.962/2013 e LGPD). */
+  companyLegalName?: string; // Razão social
+  cnpj?: string;
+  storeEmail?: string; // E-mail de atendimento
+  privacyOfficer?: string; // Encarregado de dados (LGPD art. 41) — nome ou setor
+  privacyEmail?: string; // Canal do titular para pedidos LGPD
 };
 
 export type BannerLinkType = 'none' | 'category' | 'product' | 'offers' | 'whatsapp' | 'url';

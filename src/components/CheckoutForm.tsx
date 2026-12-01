@@ -31,8 +31,7 @@ import { Textarea } from './ui/textarea';
 import Link from 'next/link';
 import { maskCpf, maskPhone, onlyDigits } from '@/lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { allocateNextCustomerCode } from '@/lib/customer-code';
-import { findCustomerByCpfAction, createOrderAction, allocateNextCustomerCodeAction } from '@/app/actions/checkout';
+import { lookupCheckoutCustomerAction } from '@/app/actions/checkout';
 import { createTemporaryOrderAction, confirmTemporaryOrderAction, cancelTemporaryOrderAction } from '@/app/actions/checkout-flow';
 
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -145,6 +144,8 @@ export default function CheckoutForm() {
 
   /* Removed Client-Side Review State */
   const [tempOrderId, setTempOrderId] = useState<string | null>(null);
+  const [privacyAccepted, setPrivacyAccepted] = useState(false);
+  const [privacyError, setPrivacyError] = useState(false);
   
   const form = useForm<z.infer<typeof checkoutSchema>>({
     resolver: zodResolver(checkoutSchema),
@@ -179,70 +180,53 @@ export default function CheckoutForm() {
     form.setValue('cpf', maskedValue);
 
     const cpfDigits = onlyDigits(maskedValue);
-    if (cpfDigits.length === 11) {
-      void (async () => {
-        try {
-          console.log('[CHECKOUT] Buscando cliente pelo CPF...', { maskedValue, cpfDigits });
-          const result = await findCustomerByCpfAction(cpfDigits);
+    if (cpfDigits.length !== 11) return;
 
-          console.log('[CHECKOUT] Resultado da busca de cliente', result);
+    // LGPD: o servidor só devolve dados pessoais se o próprio cliente estiver logado
+    // na Área do Cliente. Para visitantes, informa apenas se já existe cadastro.
+    void (async () => {
+      try {
+        const result = await lookupCheckoutCustomerAction(cpfDigits);
+        if (!result.success) return;
 
-          if (!result.success) throw new Error(result.error);
-
-          if (result.data) {
-            const customerData = result.data as CustomerInfo;
-
-            if (result.source === 'active' && customerData.blocked) {
-              setBlockedCustomer(customerData);
-              form.setValue('cpf', '');
-              return;
-            }
-
-            const sanitizedData = {
-              name: customerData.name || '',
-              cpf: customerData.cpf || maskedValue,
-              phone: customerData.phone || '',
-              phone2: customerData.phone2 || '',
-              phone3: customerData.phone3 || '',
-              email: customerData.email || '',
-              zip: customerData.zip || '',
-              address: customerData.address || '',
-              number: customerData.number || '',
-              complement: customerData.complement || '',
-              neighborhood: customerData.neighborhood || '',
-              city: customerData.city || 'Fortaleza',
-              state: customerData.state || 'CE',
-              code: customerData.code || '',
-              sellerId: customerData.sellerId || undefined,
-              sellerName: customerData.sellerName || undefined,
-              paymentMethod: 'Crediário' as const,
-              observations: form.getValues('observations') || '',
-            };
-
-            form.reset(sanitizedData);
-            setIsNewCustomer(false);
-
-            // Aplica taxa de entrega se o bairro/CEP salvo for de zona especial
-            checkNeighborhoodFee(customerData.neighborhood || '', customerData.zip || '');
-
-            if (result.source === 'trash') {
-              toast({ title: "Cliente Encontrado na Lixeira!", description: "Seus dados foram recuperados automaticamente." });
-            } else {
-              toast({ title: "Cliente Encontrado!", description: "Seus dados foram preenchidos automaticamente." });
-            }
-          } else {
-            setIsNewCustomer(true);
-            form.setValue('code', '');
-            form.setValue('sellerId', undefined);
-            form.setValue('sellerName', undefined);
+        if (result.status === 'self') {
+          if (result.blocked) {
+            setBlockedCustomer({ cpf: maskedValue } as CustomerInfo);
+            form.setValue('cpf', '');
+            return;
           }
-        } catch (error) {
-          console.error("Error searching customer:", error);
+          const d = result.data;
+          form.reset({
+            ...form.getValues(),
+            name: d.name || '',
+            cpf: maskedValue,
+            phone: d.phone || '',
+            email: d.email || '',
+            zip: d.zip || '',
+            address: d.address || '',
+            number: d.number || '',
+            complement: d.complement || '',
+            neighborhood: d.neighborhood || '',
+            city: d.city || 'Fortaleza',
+            state: d.state || 'CE',
+          });
+          setIsNewCustomer(false);
+          checkNeighborhoodFee(d.neighborhood || '', d.zip || '');
+          toast({ title: 'Seus dados foram preenchidos', description: 'Confira o endereço antes de finalizar.' });
+        } else if (result.status === 'exists') {
+          setIsNewCustomer(false);
+          toast({
+            title: 'CPF já cadastrado',
+            description: 'Preencha seus dados abaixo ou entre na Área do Cliente para preenchimento automático.',
+          });
+        } else {
           setIsNewCustomer(true);
-          form.setValue('code', '');
         }
-      })();
-    }
+      } catch {
+        setIsNewCustomer(true);
+      }
+    })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, toast]);
 
 
@@ -422,8 +406,7 @@ DADOS DO CLIENTE:
 Nome: ${customer.name}
 Telefone: ${customer.phone}
 CPF: ${customer.cpf}
-Cód. Cliente: ${customer.code || 'Novo'}
- 
+${customer.code ? `Cód. Cliente: ${customer.code}\n` : ''} 
 ENDEREÇO DE ENTREGA:
 CEP: ${customer.zip}
 ${customer.address}, Nº ${customer.number}
@@ -582,41 +565,19 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
   }
 
   async function onSubmit(values: z.infer<typeof checkoutSchema>) {
-    console.log("[CHECKOUT] Iniciando submissão do pedido...", values);
     const { sellerId: formSellerId, sellerName: formSellerName, paymentMethod: formPaymentMethod, ...customerValues } = values;
 
-    // Resolve ID and Code (avoiding CPF as ID)
-    const cpfDigits = onlyDigits(customerValues.cpf);
-    let customerId = '';
-    let customerCode = (customerValues.code || '').trim();
-
-    // Check existing customer by CPF to reuse ID/Code
-    const existingRes = await findCustomerByCpfAction(cpfDigits);
-    if (existingRes.success && existingRes.data) {
-        customerId = existingRes.data.id;
-        if (!customerCode) customerCode = existingRes.data.code || '';
+    if (!privacyAccepted) {
+      setPrivacyError(true);
+      return;
     }
 
-    // Generate safe ID for new customer
-    if (!customerId) {
-        customerId = `CUST-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
-    }
-    
-    // Allocate code if still missing
-    if (!customerCode) {
-         const allocRes = await allocateNextCustomerCodeAction();
-         if (allocRes.success && allocRes.code) customerCode = allocRes.code;
-    }
-
+    // Identificação do cliente, código e senha inicial são resolvidos no servidor.
     const customerData: CustomerInfo = {
       ...customerValues,
-      id: customerId,
-      code: customerCode,
+      id: '',
+      code: '',
     };
-
-    if (customerData.cpf && isNewCustomer) {
-      customerData.password = customerData.cpf.substring(0, 6);
-    }
 
     const finalPaymentMethod = formPaymentMethod as PaymentMethod;
     const isCrediario = finalPaymentMethod === 'Crediário';
@@ -673,19 +634,7 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
     };
 
     try {
-      const cpfDigits = onlyDigits(customerData.cpf || '');
-      let code = (customerData.code || '').trim();
-
-      if (!code) {
-        // Check existing code via action or allocate new
-        const existingRes = await findCustomerByCpfAction(cpfDigits);
-        if (existingRes.success && existingRes.data && existingRes.data.code) {
-          code = existingRes.data.code;
-        } else {
-          const allocRes = await allocateNextCustomerCodeAction();
-          if (allocRes.success && allocRes.code) code = allocRes.code;
-        }
-      }
+      const code = '';
 
       const orderToSave: Order = {
         ...(order as any),
@@ -730,12 +679,12 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
         source: orderToSave.source,
       };
 
-      // We pass the full customer data for upsert
+      // Só os dados que o cliente digitou; o servidor valida e completa.
       const customerPayload = {
-        id: onlyDigits(customerData.cpf || ''),
         cpf: onlyDigits(customerData.cpf || ''),
         name: customerData.name,
         phone: customerData.phone,
+        email: customerData.email,
         zip: customerData.zip,
         address: customerData.address,
         number: customerData.number,
@@ -743,8 +692,6 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
         neighborhood: customerData.neighborhood,
         city: customerData.city,
         state: customerData.state,
-        code: code,
-        password: customerData.password || (isNewCustomer ? onlyDigits(customerData.cpf || '').substring(0, 6) : undefined)
       };
 
       // Create Temporary Order for Review
@@ -879,19 +826,6 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
                     </FormItem>
                   )}
                 />
-                <FormField
-                  control={form.control}
-                  name="code"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Código do Cliente</FormLabel>
-                      <FormControl>
-                        <Input placeholder="Gerado automaticamente" {...field} disabled />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
                 <FormField control={form.control} name="name" render={({ field }) => (<FormItem><FormLabel>Nome Completo <span className="text-destructive">*</span></FormLabel><FormControl><Input {...field} /></FormControl><FormMessage /></FormItem>)} />
                 {sellerName && (
                   <div className="md:col-span-2">
@@ -945,6 +879,37 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
             <p className="text-sm">
               <strong>Taxa de entrega:</strong> O valor da entrega pode variar conforme sua localização. Consulte o vendedor ao finalizar o pedido para confirmar a taxa da sua região.
             </p>
+          </div>
+
+          <div className="space-y-2 rounded-lg border bg-muted/30 px-4 py-3">
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Usamos seus dados (nome, CPF, telefone, e-mail e endereço) somente para registrar o pedido, fazer a análise do crediário,
+              entregar os produtos e falar com você sobre esta compra. O pedido é enviado para a loja e você conclui o atendimento pelo WhatsApp.
+            </p>
+            <div className="flex items-start gap-3">
+              <input
+                id="privacy-consent"
+                type="checkbox"
+                className="mt-1 h-4 w-4 flex-shrink-0 accent-primary"
+                checked={privacyAccepted}
+                onChange={(e) => { setPrivacyAccepted(e.target.checked); if (e.target.checked) setPrivacyError(false); }}
+                aria-invalid={privacyError}
+                aria-describedby={privacyError ? 'privacy-consent-error' : undefined}
+              />
+              <label htmlFor="privacy-consent" className="text-sm leading-snug">
+                Li e concordo com a{' '}
+                <Link href="/politica-de-privacidade" target="_blank" className="text-primary underline">Política de Privacidade</Link>,
+                os{' '}
+                <Link href="/termos-de-uso" target="_blank" className="text-primary underline">Termos de Uso</Link>{' '}
+                e a{' '}
+                <Link href="/trocas-e-devolucoes" target="_blank" className="text-primary underline">Política de Trocas e Devoluções</Link>.
+              </label>
+            </div>
+            {privacyError && (
+              <p id="privacy-consent-error" role="alert" className="text-sm font-medium text-destructive">
+                Para finalizar, confirme que leu a Política de Privacidade e os Termos.
+              </p>
+            )}
           </div>
 
           <div className="flex justify-end">

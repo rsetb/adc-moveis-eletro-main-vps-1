@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { canViewOrder } from '@/lib/order-access';
 import { z } from 'zod';
 import { onlyDigits } from '@/lib/utils';
 import { db } from '@/lib/db';
@@ -119,6 +120,23 @@ export async function POST(request: Request) {
   }
 
   const { orderId, amount, customer, dueDate } = parsed.data;
+
+  // Só gera cobrança para um pedido que existe e que quem chama pode ver
+  // (equipe logada ou o próprio cliente na Área do Cliente). Antes qualquer pessoa
+  // podia gerar cobranças Pix em nome da loja, com qualquer valor e qualquer CPF.
+  const orderRecord = await db.order.findUnique({ where: { id: orderId } }).catch(() => null);
+  if (!orderRecord) {
+    return NextResponse.json({ error: 'Pedido não encontrado.' }, { status: 404 });
+  }
+  const orderCustomer: any = typeof (orderRecord as any).customer === 'string'
+    ? JSON.parse((orderRecord as any).customer)
+    : (orderRecord as any).customer;
+  if (!(await canViewOrder(orderCustomer?.cpf))) {
+    return NextResponse.json({ error: 'Acesso negado.' }, { status: 403 });
+  }
+  if (Number(amount) > Number((orderRecord as any).total || 0) + 0.01) {
+    return NextResponse.json({ error: 'Valor maior que o total do pedido.' }, { status: 400 });
+  }
   const cpfCnpjDigits = onlyDigits(customer.cpfCnpj);
   if (cpfCnpjDigits.length !== 11 && cpfCnpjDigits.length !== 14) {
     return NextResponse.json({ error: 'CPF/CNPJ inválido.' }, { status: 400 });

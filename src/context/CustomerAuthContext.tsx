@@ -6,7 +6,7 @@ import React, { createContext, useContext, useState, useEffect, ReactNode, useMe
 import { useRouter } from 'next/navigation';
 import { useToast } from '@/hooks/use-toast';
 import type { CustomerInfo, Order } from '@/lib/types';
-import { verifyCustomerPasswordAction, getCustomerOrdersAction } from '@/app/actions/customer';
+import { verifyCustomerPasswordAction, getCustomerOrdersAction, customerLogoutAction } from '@/app/actions/customer';
 
 interface CustomerAuthContextType {
   customer: CustomerInfo | null;
@@ -49,9 +49,13 @@ export const CustomerAuthProvider = ({ children }: { children: ReactNode }) => {
 
     const fetchOrders = async () => {
       try {
-        const result = await getCustomerOrdersAction(customer.cpf!);
+        const result = await getCustomerOrdersAction();
         if (result.success && result.data) {
           setCustomerOrders(result.data);
+        } else if (result.unauthenticated) {
+          // Sessão (cookie) expirou ou é de antes desta versão: pede novo login.
+          setCustomer(null);
+          localStorage.removeItem('customer');
         }
       } catch (err) {
         console.error('Erro ao buscar pedidos do cliente:', err);
@@ -76,7 +80,7 @@ export const CustomerAuthProvider = ({ children }: { children: ReactNode }) => {
       // Pre-fetch orders before navigating to avoid the timing race
       let orders: Order[] = [];
       try {
-        const ordersResult = await getCustomerOrdersAction(result.data.cpf || normalizedCpf);
+        const ordersResult = await getCustomerOrdersAction();
         if (ordersResult.success && ordersResult.data) orders = ordersResult.data;
       } catch { /* non-blocking */ }
 
@@ -98,6 +102,7 @@ export const CustomerAuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const logout = () => {
+    void customerLogoutAction().catch(() => { /* ignore */ });
     setCustomer(null);
     localStorage.removeItem('customer');
     router.push('/area-cliente/login');

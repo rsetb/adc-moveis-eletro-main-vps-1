@@ -3,6 +3,8 @@
 
 import { db } from '@/lib/db';
 import type { Order } from '@/lib/types';
+import { canViewOrder } from '@/lib/order-access';
+import { stripOrderSecrets } from '@/lib/customer-session';
 
 export async function getOrderForCarnetAction(orderId: string) {
     try {
@@ -22,6 +24,10 @@ export async function getOrderForCarnetAction(orderId: string) {
             customer: typeof orderRecord.customer === 'string' ? JSON.parse(orderRecord.customer) : orderRecord.customer,
             asaas: typeof orderRecord.asaas === 'string' ? JSON.parse(orderRecord.asaas) : orderRecord.asaas,
         } as unknown as Order;
+
+        if (!(await canViewOrder(order.customer?.cpf))) {
+            return { success: false, error: 'Acesso negado. Entre na Área do Cliente para ver este carnê.' };
+        }
 
         // Populate customer details if missing
         const cpf = (order.customer?.cpf || '').replace(/\D/g, '');
@@ -67,7 +73,7 @@ export async function getOrderForCarnetAction(orderId: string) {
             }
         }
 
-        return { success: true, data: order };
+        return { success: true, data: stripOrderSecrets(order as any) as Order };
     } catch (error: any) {
         console.error("Error fetching order for carnet:", error);
         return { success: false, error: error.message };

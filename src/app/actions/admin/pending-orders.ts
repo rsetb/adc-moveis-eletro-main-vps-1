@@ -2,7 +2,7 @@
 'use server';
 
 import { db } from '@/lib/db';
-import { findCustomerByCpfAction } from '@/app/actions/checkout';
+import { findCustomerByCpf } from '@/lib/customer-lookup';
 import type { User } from '@/lib/types';
 import { logActionAction } from '@/app/actions/audit';
 import { requireSession, requireStaff } from '@/lib/auth-guard';
@@ -52,7 +52,7 @@ export async function getPendingOrdersAction() {
             let enrichedCustomerData = { ...customerData };
             if (customerData?.cpf) {
                 try {
-                    const customerResult = await findCustomerByCpfAction(customerData.cpf);
+                    const customerResult = await findCustomerByCpf(customerData.cpf);
                     if (customerResult.success && customerResult.data) {
                         if (customerResult.data.rating) enrichedCustomerData.rating = customerResult.data.rating;
                         if (customerResult.data.sellerId) enrichedCustomerData.sellerId = customerResult.data.sellerId;
@@ -110,7 +110,7 @@ export async function getTrashedPendingOrdersAction(_user?: User | null) {
             const customerData = order.data?.customerData;
             if (customerData?.cpf) {
                 try {
-                    const customerResult = await findCustomerByCpfAction(customerData.cpf);
+                    const customerResult = await findCustomerByCpf(customerData.cpf);
                     if (customerResult.success && customerResult.data) {
                         if (customerResult.data.rating) {
                             order.data.customerData.rating = customerResult.data.rating;

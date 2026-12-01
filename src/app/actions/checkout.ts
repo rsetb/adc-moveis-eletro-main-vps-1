@@ -4,67 +4,45 @@ import { db } from '@/lib/db';
 import type { CustomerInfo, Order } from '@/lib/types';
 import { revalidatePath } from 'next/cache';
 import { notifyChange } from '@/lib/change-notifier';
+import { findCustomerByCpf } from '@/lib/customer-lookup';
+import { getCustomerSession } from '@/lib/customer-session';
+import { requireStaff } from '@/lib/auth-guard';
 
-export async function findCustomerByCpfAction(cpf: string) {
+/**
+ * Consulta usada pelo checkout PÚBLICO.
+ * - Visitante sem login: só sabe se o CPF já tem cadastro (nenhum dado pessoal volta).
+ * - Cliente logado na Área do Cliente com o MESMO CPF: recebe os próprios dados para preencher o formulário.
+ */
+export async function lookupCheckoutCustomerAction(cpf: string): Promise<
+    | { success: true; status: 'new' | 'exists' }
+    | { success: true; status: 'self'; blocked: boolean; data: Partial<CustomerInfo> }
+    | { success: false; error: string }
+> {
     try {
-        const normalizedCpf = cpf.replace(/\D/g, '');
+        const digits = String(cpf || '').replace(/\D/g, '');
+        if (digits.length !== 11) return { success: true, status: 'new' };
 
-        // 1) Tenta match exato por cpf (já normalizado em novas gravações)
-        let customer = await db.customer.findFirst({
-            where: { cpf: normalizedCpf }
-        });
+        const result = await findCustomerByCpf(digits);
+        if (!result.success) return { success: false, error: 'Não foi possível consultar o CPF agora.' };
+        if (!result.data || result.source !== 'active') return { success: true, status: 'new' };
 
-        // 2) Se não encontrar, tenta por cpf "mascarado":
-        if (!customer) {
-            const first3 = normalizedCpf.slice(0, 3);
-            const last2 = normalizedCpf.slice(-2);
-
-            const candidates = await db.customer.findMany({
-                where: {
-                    AND: [
-                        { cpf: { contains: first3 } },
-                        { cpf: { contains: last2 } }
-                    ]
-                }
-            });
-
-            customer = candidates.find((c: any) => {
-                const storedDigits = String(c.cpf || '').replace(/\D/g, '');
-                return storedDigits === normalizedCpf;
-            }) as any;
+        const session = await getCustomerSession();
+        if (session && session.cpf === digits) {
+            const c: any = result.data;
+            return {
+                success: true,
+                status: 'self',
+                blocked: !!c.blocked,
+                data: {
+                    name: c.name || '', cpf: c.cpf || digits, phone: c.phone || '', email: c.email || '',
+                    zip: c.zip || '', address: c.address || '', number: c.number || '', complement: c.complement || '',
+                    neighborhood: c.neighborhood || '', city: c.city || '', state: c.state || '',
+                },
+            };
         }
-
-        if (customer) return { success: true, data: customer as unknown as CustomerInfo, source: 'active' };
-
-        // 3) Caso não esteja em ativos, tenta na lixeira
-        let trash = await db.customerTrash.findFirst({
-            where: { cpf: normalizedCpf }
-        });
-
-        if (!trash) {
-            const first3 = normalizedCpf.slice(0, 3);
-            const last2 = normalizedCpf.slice(-2);
-
-            const trashCandidates = await db.customerTrash.findMany({
-                where: {
-                    AND: [
-                        { cpf: { contains: first3 } },
-                        { cpf: { contains: last2 } }
-                    ]
-                }
-            });
-
-            trash = trashCandidates.find((t: any) => {
-                const storedDigits = String(t.cpf || '').replace(/\D/g, '');
-                return storedDigits === normalizedCpf;
-            }) as any;
-        }
-
-        if (trash) return { success: true, data: trash.data as unknown as CustomerInfo, source: 'trash' };
-
-        return { success: true, data: null };
-    } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: true, status: 'exists' };
+    } catch {
+        return { success: false, error: 'Não foi possível consultar o CPF agora.' };
     }
 }
 
@@ -72,6 +50,8 @@ import { allocateNextCustomerCode, normalizeCustomerCodeInput } from '@/lib/cust
 import { matchCpf, matchName, matchPhoneTail } from '@/lib/customer-match';
 
 export async function allocateNextCustomerCodeAction(): Promise<{ success: true; code: string }> {
+    // Só a equipe aloca código manualmente; no checkout o servidor aloca ao confirmar o pedido.
+    await requireStaff();
     const code = await allocateNextCustomerCode();
     return { success: true, code };
 }
@@ -199,6 +179,11 @@ async function resolveOrderCustomer(tx: any, customerData: any) {
 
 export async function createOrderAction(orderData: any, customerData: any) {
     try {
+        // Pedido definitivo só pela equipe (o cliente cria pedido TEMPORÁRIO, revisado pela loja).
+        // Antes esta ação era importada no checkout público e podia ser chamada direto,
+        // com preços e cliente escolhidos pelo navegador.
+        await requireStaff();
+
         // @ts-ignore
         const result = await db.$transaction(async (tx) => {
             // 1. Check stock and deduct for catalog products only
@@ -237,7 +222,7 @@ export async function createOrderAction(orderData: any, customerData: any) {
                 console.error('[createOrderAction] Falha ao vincular o cliente do pedido:', customerErr);
             }
 
-            const customerSnapshot = linkedCustomer
+            const customerSnapshotRaw = linkedCustomer
                 ? {
                     ...customerData,
                     id: linkedCustomer.id,
@@ -245,6 +230,8 @@ export async function createOrderAction(orderData: any, customerData: any) {
                     code: linkedCustomer.code ?? customerData?.code ?? null,
                 }
                 : customerData;
+            // A senha do cliente NUNCA vai para o JSON do pedido (antes ia em texto puro).
+            const { password: _pw, ...customerSnapshot } = (customerSnapshotRaw || {}) as any;
 
             // 4. Save Order
             const { firstDueDate, ...orderToSave } = orderData;

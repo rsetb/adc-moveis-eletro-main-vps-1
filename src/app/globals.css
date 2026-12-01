@@ -3,6 +3,20 @@
 @tailwind utilities;
 
 @layer base {
+  /* Acessibilidade: contorno visível ao navegar pelo teclado (WCAG 2.4.7) */
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
   :root {
     /* ── Backgrounds ── */
     --background: 226 55% 97%;
@@ -12,12 +26,12 @@
     --popover: 0 0% 100%;
     --popover-foreground: 224 44% 12%;
     /* ── Brand ── */
-    --primary: 221 83% 53%;
+    --primary: 221 83% 49%; /* era 53%: texto azul sobre --muted ficava em 4,4:1 */
     --primary-foreground: 0 0% 100%;
     --secondary: 226 50% 94%;
     --secondary-foreground: 224 44% 12%;
     --muted: 226 45% 94%;
-    --muted-foreground: 220 15% 48%;
+    --muted-foreground: 220 15% 42%; /* era 48%: 3,97:1 sobre --muted, abaixo do WCAG AA */
     --accent: 226 50% 94%;
     --accent-foreground: 224 44% 12%;
     /* ── Semantic ── */
@@ -52,11 +66,11 @@
     --popover: 223 38% 20%;
     --popover-foreground: 215 30% 93%;
     --primary: 221 83% 65%;
-    --primary-foreground: 0 0% 100%;
+    --primary-foreground: 224 60% 10%; /* era branco: 3,3:1 sobre o azul claro do tema escuro */
     --secondary: 223 35% 25%;
     --secondary-foreground: 215 30% 93%;
     --muted: 223 35% 25%;
-    --muted-foreground: 215 20% 58%;
+    --muted-foreground: 215 20% 66%; /* era 58%: 3,7:1 sobre --muted */
     --accent: 223 35% 25%;
     --accent-foreground: 215 30% 93%;
     --destructive: 0 70% 50%;
@@ -91,7 +105,7 @@
     --secondary: 220 6% 88%;
     --secondary-foreground: 220 10% 15%;
     --muted: 220 6% 88%;
-    --muted-foreground: 220 5% 42%;
+    --muted-foreground: 220 5% 36%; /* era 42%: abaixo de 4,5:1 sobre --muted */
     --accent: 220 6% 88%;
     --accent-foreground: 220 10% 15%;
     --destructive: 0 84% 60%;

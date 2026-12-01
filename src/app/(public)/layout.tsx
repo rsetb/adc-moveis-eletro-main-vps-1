@@ -7,6 +7,7 @@ import Footer from "@/components/Footer";
 import ScrollButtons from "@/components/ScrollButtons";
 import StoreFloatingNav from "@/components/StoreFloatingNav";
 import DeliveryNoticeDialog from "@/components/DeliveryNoticeDialog";
+import CookieNotice from "@/components/CookieNotice";
 import { useSettings } from "@/context/SettingsContext";
 import { buildWhatsAppLink } from "@/lib/whatsapp-link";
 
@@ -41,11 +42,18 @@ export default function PublicPageLayout({ children }: { children: ReactNode }) 
 
     return (
         <div className="flex flex-col min-h-screen">
+            <a
+                href="#conteudo"
+                className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[200] focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-gray-900 focus:shadow-lg focus:outline focus:outline-2 focus:outline-primary"
+            >
+                Pular para o conteúdo
+            </a>
             <Header />
-            <main className="flex-grow bg-muted/40">{children}</main>
+            <main id="conteudo" tabIndex={-1} className="flex-grow bg-muted/40 focus:outline-none">{children}</main>
             <Footer />
             <ScrollButtons />
             <StoreFloatingNav />
+            {!open && <CookieNotice />}
             {open && (
                 <DeliveryNoticeDialog zones={zones} whatsappLink={whatsappLink} onClose={handleClose} />
             )}

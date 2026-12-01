@@ -58,9 +58,11 @@ export default function Header() {
   const searchInput = (id: string) => (
     <form onSubmit={handleSearch} className="w-full">
       <label htmlFor={id} className="sr-only">Buscar produtos</label>
-      <div className="flex items-center bg-white rounded-lg h-11 md:h-12 pl-4 pr-1.5">
+      <div className="flex items-center bg-white rounded-lg h-11 md:h-12 pl-4 pr-1.5 focus-within:ring-2 focus-within:ring-yellow-400 focus-within:ring-offset-2 focus-within:ring-offset-primary">
         <input
           id={id}
+          type="search"
+          autoComplete="off"
           placeholder="Busque por sofá, geladeira, colchão…"
           className="flex-1 bg-transparent outline-none text-[15px] text-gray-900 placeholder:text-gray-500"
           value={headerSearch}
@@ -105,7 +107,7 @@ export default function Header() {
             <Menu className="h-6 w-6" />
           </button>
 
-          <Link href="/" className="flex-shrink-0 mr-auto md:mr-0">
+          <Link href="/" aria-label="Página inicial" className="flex-shrink-0 mr-auto md:mr-0">
             <Logo onDark />
           </Link>
 
