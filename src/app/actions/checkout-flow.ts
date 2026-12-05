@@ -27,6 +27,15 @@ function pickCustomer(raw: any) {
     return out;
 }
 
+const BLOCKED_MESSAGE = 'Identificamos uma pendência em seu cadastro. Entre em contato com a loja pelo WhatsApp.';
+
+class CustomerBlockedError extends Error {
+    constructor() {
+        super(BLOCKED_MESSAGE);
+        this.name = 'CustomerBlockedError';
+    }
+}
+
 async function computeCommission(items: any[], sellerId?: string) {
     if (!sellerId) return 0;
     const ids = items.map(i => String(i.id)).filter(id => !id.startsWith('CUSTOM-'));
@@ -49,6 +58,10 @@ async function sanitizePublicOrder(payload: { orderData: any; customerData: any 
 
     const lookup = await findCustomerByCpf(customer.cpf);
     const existing: any = lookup.success && lookup.source === 'active' ? lookup.data : null;
+
+    // Cliente bloqueado não envia pedido. A mensagem é genérica (não diz o motivo
+    // nem expõe dados do cadastro); o cliente é orientado a falar com a loja.
+    if (existing?.blocked) throw new CustomerBlockedError();
 
     // Cliente novo: senha inicial = 6 primeiros dígitos do CPF (é o que o checkout informa ao cliente),
     // agora gravada com hash. Antes ia em texto puro e era "078.82" (com ponto), diferente do aviso.
@@ -139,6 +152,9 @@ export async function createTemporaryOrderAction(payload: { orderData: any; cust
 
         return { success: true, id: tempOrder.id };
     } catch (error: any) {
+        if (error instanceof CustomerBlockedError) {
+            return { success: false, blocked: true, error: error.message };
+        }
         console.error('Error creating temporary order:', error);
         return { success: false, error: error.message };
     }
@@ -150,6 +166,21 @@ export async function confirmTemporaryOrderAction(tempId: string) {
     const canConfirm = ['admin', 'gerente', 'vendedor', 'vendedor_externo'].includes(session.role);
     if (!canConfirm) return { success: false, error: 'Permissão negada.' };
     try {
+        // Solicitação enviada antes do bloqueio: não vira pedido real. Checado antes
+        // de apagar, para a solicitação continuar na fila (o vendedor pode rejeitar).
+        const pending = await db.temporaryOrder.findUnique({ where: { id: tempId } });
+        const pendingCpf = String((pending as any)?.data?.customerData?.cpf || '');
+        if (pendingCpf) {
+            const current = await findCustomerByCpf(pendingCpf);
+            const c: any = current.success && current.source === 'active' ? current.data : null;
+            if (c?.blocked) {
+                return {
+                    success: false,
+                    error: `Cliente bloqueado${c.blockedReason ? ` (motivo: ${c.blockedReason})` : ''}. Desbloqueie o cadastro antes de confirmar ou rejeite a solicitação.`,
+                };
+            }
+        }
+
         // Atomically read + delete the temp order in a single transaction to prevent
         // race condition where two concurrent "Confirmar" clicks create duplicate real orders.
         let tempData: any = null;

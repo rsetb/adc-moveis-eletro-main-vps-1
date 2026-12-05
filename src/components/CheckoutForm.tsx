@@ -698,6 +698,11 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
       const tempRes = await createTemporaryOrderAction({ orderData: payload, customerData: customerPayload });
 
       if (!tempRes.success) {
+        // Cadastro bloqueado: o pedido não é enviado; orienta a falar com a loja.
+        if ('blocked' in tempRes && tempRes.blocked) {
+          setBlockedCustomer({ cpf: values.cpf } as CustomerInfo);
+          return;
+        }
         throw new Error(tempRes.error || 'Erro ao criar pedido temporário.');
       }
 
