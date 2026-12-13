@@ -24,7 +24,10 @@ export default function Footer() {
   const fullAddress = [address, city && !norm(address).includes(norm(city)) ? city : '']
     .filter(Boolean)
     .join(', ');
-  const mapsLink = fullAddress
+  // Sem endereço (só a cidade) não há loja para achar no mapa: o título vira
+  // "Onde atendemos" e o botão do Google Maps some.
+  const hasStreetAddress = address !== '';
+  const mapsLink = hasStreetAddress
     ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fullAddress)}`
     : null;
 
@@ -64,7 +67,7 @@ export default function Footer() {
         </div>
 
         <div className="flex flex-col gap-2.5">
-          <h3 className="font-bold text-foreground">Loja física</h3>
+          <h3 className="font-bold text-foreground">{hasStreetAddress ? 'Loja física' : 'Onde atendemos'}</h3>
           {fullAddress && (
             <span className="flex items-start gap-2">
               <MapPin className="h-4 w-4 mt-0.5 text-primary flex-shrink-0" /> {fullAddress}

@@ -183,7 +183,10 @@ export default function ProductDetailPage() {
       {[
         { icon: Truck, title: 'Entrega própria', sub: deliverySub },
         { icon: CreditCard, title: 'Crediário próprio', sub: 'Compre sem cartão de crédito' },
-        { icon: Store, title: 'Loja física', sub: displayText(settings.storeAddress) || 'Veja o produto pessoalmente' },
+        // Sem endereço cadastrado não há "loja física" para visitar: mostra onde atende.
+        settings.storeAddress?.trim()
+          ? { icon: Store, title: 'Loja física', sub: displayText(settings.storeAddress) }
+          : { icon: Store, title: 'Atendimento', sub: displayText(settings.storeCity) || 'Fale conosco pelo WhatsApp' },
       ].map(({ icon: Icon, title, sub }) => (
         <div key={title} className="flex items-center gap-3 px-3.5 py-3">
           <span className="h-9 w-9 flex-shrink-0 rounded-lg bg-primary/10 text-primary flex items-center justify-center">

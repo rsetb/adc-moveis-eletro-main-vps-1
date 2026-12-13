@@ -579,7 +579,10 @@ export default function Home() {
               {[
                 { icon: CreditCard, title: 'Crediário próprio', sub: 'Compre sem cartão' },
                 { icon: Truck, title: 'Entrega própria', sub: displayText(settings.storeCity) || 'Consulte sua região' },
-                { icon: Store, title: 'Loja física', sub: displayText(settings.storeAddress) || 'Venha nos visitar' },
+                // Sem endereço cadastrado não há "loja física" para visitar: mostra onde atende.
+                settings.storeAddress?.trim()
+                  ? { icon: Store, title: 'Loja física', sub: displayText(settings.storeAddress) }
+                  : { icon: Store, title: 'Atendimento', sub: displayText(settings.storeCity) || 'Fale conosco pelo WhatsApp' },
               ].map(({ icon: Icon, title, sub }) => (
                 <div key={title} className="flex-shrink-0 flex items-center gap-3 bg-card rounded-xl px-4 py-3">
                   <span className="h-10 w-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center"><Icon className="h-5 w-5" /></span>
