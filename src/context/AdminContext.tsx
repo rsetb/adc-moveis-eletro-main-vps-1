@@ -882,7 +882,7 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
     const res = await addAvariaAction(avaria, user);
     if (res.success) {
       logAction('Avaria Adicionada', `Avaria adicionada.`, user);
-      setAvarias(prev => [...prev, avaria]);
+      setAvarias(prev => [...prev, (res as any).data ?? avaria]);
     }
   };
   const updateAvaria = async (id: string, data: any, logAction: LogAction, user: User | null) => {

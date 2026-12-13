@@ -108,8 +108,8 @@ export function hasAccess(role: UserRole, section: AppSection, permissions: Role
     if (role === 'admin') return true; // Admin always has access
     if (role === 'gerente' && section === 'financeiro') return true;
     if (role === 'vendedor' && section === 'produtos') return true;
-    const rolePermissions = permissions[role];
-    if (!rolePermissions) {
+    const rolePermissions = permissions?.[role];
+    if (!Array.isArray(rolePermissions)) {
         return false;
     }
     return rolePermissions.includes(section);

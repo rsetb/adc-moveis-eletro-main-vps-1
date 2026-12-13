@@ -3,13 +3,32 @@
 import { db } from '@/lib/db';
 import type { User, StockAudit, Avaria } from '@/lib/types';
 import { revalidatePath } from 'next/cache';
-import { requireSession, requireStaff } from '@/lib/auth-guard';
+import { z } from 'zod';
+import { requireSection, requireStaff } from '@/lib/auth-guard';
+
+/**
+ * Só os campos do formulário de avaria. Quem registrou e quando vêm do
+ * servidor e não podem ser trocados por quem edita.
+ */
+const avariaInputSchema = z.object({
+    customerId: z.string().trim().min(1).max(40),
+    customerName: z.string().trim().min(1).max(200),
+    productId: z.string().trim().min(1).max(200),
+    productName: z.string().trim().min(1).max(300),
+    description: z.string().trim().min(1).max(5000),
+});
+
+function avariaInput(data: unknown) {
+    const parsed = avariaInputSchema.safeParse(data);
+    if (!parsed.success) throw new Error('Dados da avaria inválidos.');
+    return parsed.data;
+}
 
 // --- Stock Audit ---
 
 export async function saveStockAuditAction(audit: StockAudit, _user?: User | null) {
     try {
-        const session = await requireStaff();
+        const session = await requireSection('auditoria');
         await db.stockAudit.create({
             data: {
                 id: audit.id, // e.g., "audit-2023-12"
@@ -45,17 +64,17 @@ export async function getStockAuditsAction() {
 
 export async function addAvariaAction(avaria: any, _user?: User | null) {
     try {
-        const session = await requireSession();
-        await db.avaria.create({
+        const session = await requireSection('avarias');
+        const created = await db.avaria.create({
             data: {
-                ...avaria,
+                ...avariaInput(avaria),
                 createdAt: new Date().toISOString(),
                 createdBy: session.userId,
                 createdByName: session.name
             }
         });
         revalidatePath('/admin/avarias');
-        return { success: true };
+        return { success: true, data: created as unknown as Avaria };
     } catch (error: any) {
         return { success: false, error: error.message };
     }
@@ -63,10 +82,10 @@ export async function addAvariaAction(avaria: any, _user?: User | null) {
 
 export async function updateAvariaAction(id: string, data: any, _user?: User | null) {
     try {
-        await requireStaff();
+        await requireSection('avarias');
         await db.avaria.update({
-            where: { id },
-            data: data
+            where: { id: String(id) },
+            data: avariaInput(data)
         });
         revalidatePath('/admin/avarias');
         return { success: true };
@@ -77,9 +96,9 @@ export async function updateAvariaAction(id: string, data: any, _user?: User | n
 
 export async function deleteAvariaAction(id: string, _user?: User | null) {
     try {
-        await requireStaff();
+        await requireSection('avarias');
         await db.avaria.delete({
-            where: { id }
+            where: { id: String(id) }
         });
         revalidatePath('/admin/avarias');
         return { success: true };

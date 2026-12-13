@@ -39,12 +39,16 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
     return new Response(new Uint8Array(buffer), {
         headers: {
-            // Tipos que poderiam rodar código (HTML, SVG...) vão como download e,
-            // mesmo assim, ficam isolados (sandbox) e sem adivinhação de tipo.
+            // Tipos que poderiam rodar código (HTML, SVG...) vão como download, sem
+            // adivinhação de tipo.
             'Content-Type': inline ? contentType : 'application/octet-stream',
             'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${filename}`,
             'Content-Length': String(buffer.length),
-            'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; plugin-types application/pdf",
+            // O Chrome se recusa a abrir PDF isolado ("bloqueado pelo Chrome"); o PDF
+            // já roda protegido no leitor do navegador. O resto continua isolado.
+            ...(contentType === 'application/pdf'
+                ? {}
+                : { 'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'" }),
             'X-Content-Type-Options': 'nosniff',
             'Cache-Control': 'private, max-age=3600',
         },

@@ -4,9 +4,12 @@ import bcrypt from 'bcryptjs';
 const db = new PrismaClient();
 
 async function main() {
-  const existing = await db.user.findFirst({ where: { username: 'admin' } });
-  if (existing) {
-    console.log('Usuário admin já existe:', existing.username, '| role:', existing.role);
+  // Só cria o admin padrão num banco sem nenhum usuário (primeira instalação).
+  // Antes bastava não existir um usuário chamado "admin" (renomeado ou excluído)
+  // para cada reinício recriar admin/admin123, uma porta de entrada conhecida.
+  const users = await db.user.count();
+  if (users > 0) {
+    console.log(`Já existem ${users} usuário(s); admin padrão não criado.`);
     return;
   }
 

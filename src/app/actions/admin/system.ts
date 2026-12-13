@@ -151,7 +151,8 @@ export async function importProductsAction(products: Product[], _user?: User | n
 
 export async function importCustomersAction(customers: CustomerInfo[], _user?: User | null) {
     try {
-        await requireStaff();
+        await requireAdmin(); // a tela só mostra Importar clientes para o admin
+        if (!Array.isArray(customers)) throw new Error('Lista de clientes inválida.');
         const normalized = customers.map((c) => ({
             ...c,
             code: normalizeCustomerCodeInput((c as any)?.code),

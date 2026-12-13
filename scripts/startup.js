@@ -11,4 +11,5 @@ function run(cmd, label) {
 
 run('prisma db push --accept-data-loss --skip-generate', 'db push');
 run('tsx scripts/seed-admin.ts', 'seed admin');
+run('tsx scripts/cleanup-asaas.ts', 'limpar configuracao do Asaas');
 execSync('next start', { stdio: 'inherit' });
