@@ -10,6 +10,24 @@ import { matchCpf, matchName, matchPhoneTail } from '@/lib/customer-match';
  */
 
 /**
+ * No PostgreSQL, qualquer comando que falha dentro de uma transação invalida a
+ * transação inteira ("current transaction is aborted"): um try/catch em volta
+ * não basta, o próximo comando também falha. O savepoint desfaz só o trecho que
+ * deu erro e deixa a transação seguir. `name` é sempre uma constante do código.
+ */
+async function withSavepoint<T>(tx: any, name: string, fn: () => Promise<T>): Promise<T> {
+    await tx.$executeRawUnsafe(`SAVEPOINT ${name}`);
+    try {
+        const result = await fn();
+        await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${name}`);
+        return result;
+    } catch (error) {
+        await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${name}`);
+        throw error;
+    }
+}
+
+/**
  * Resolve e persiste o cliente do pedido, devolvendo a linha que existe de fato
  * em `customers`. O snapshot `orders.customer` é gravado a partir dela, senão o
  * pedido nasce órfão (a tela de Clientes não acha o pedido e o Saldo Devedor
@@ -107,7 +125,9 @@ async function resolveOrderCustomer(tx: any, customerData: any) {
     if (codeToUse) createPayload.code = codeToUse;
 
     try {
-        return await tx.customer.create({ data: createPayload });
+        // Savepoint: se o insert colidir (P2002), a transação continua utilizável
+        // para os caminhos de recuperação abaixo.
+        return await withSavepoint(tx, 'order_customer_create', () => tx.customer.create({ data: createPayload }));
     } catch (createErr: any) {
         if (createErr?.code !== 'P2002') throw createErr;
         const target: string[] = Array.isArray(createErr?.meta?.target) ? createErr.meta.target : [];
@@ -182,7 +202,9 @@ export async function createOrderRecord(orderData: any, customerData: any, optio
             //    linha que existe em `customers`, para não nascer órfão.
             let linkedCustomer: any = null;
             try {
-                linkedCustomer = await resolveOrderCustomer(tx, customerData);
+                // Savepoint: um erro no cadastro desfaz só o cadastro; sem ele a
+                // transação ficava inválida e o pedido também falhava.
+                linkedCustomer = await withSavepoint(tx, 'order_customer', () => resolveOrderCustomer(tx, customerData));
             } catch (customerErr) {
                 // A venda não pode ser perdida por causa do cadastro, mas o erro tem
                 // que aparecer no log em vez de ser engolido.
