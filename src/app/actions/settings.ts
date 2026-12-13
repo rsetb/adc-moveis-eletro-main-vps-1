@@ -65,36 +65,6 @@ export async function updateSettingsAction(newSettings: StoreSettings) {
     }
 }
 
-export async function getAsaasSettingsAction() {
-    try {
-        await requireManagement();
-    } catch (e) { return authFailure(e); }
-    try {
-        const result = await db.config.findUnique({
-            where: { key: 'asaasSettings' }
-        });
-        return { success: true, data: result?.value };
-    } catch (error: any) {
-        return { success: false, error: error.message };
-    }
-}
-
-export async function updateAsaasSettingsAction(settings: any) {
-    try {
-        await requireManagement();
-    } catch (e) { return authFailure(e); }
-    try {
-        await db.config.upsert({
-            where: { key: 'asaasSettings' },
-            create: { key: 'asaasSettings', value: settings as any },
-            update: { value: settings as any }
-        });
-        return { success: true };
-    } catch (error: any) {
-        return { success: false, error: error.message };
-    }
-}
-
 export async function getCustomerCodeCounterAction() {
     try {
         await requireManagement();

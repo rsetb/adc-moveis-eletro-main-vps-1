@@ -38,8 +38,6 @@ export default function OrderConfirmationPage() {
   const autoWhatsapp = searchParams.get('autoWhatsapp');
   const [order, setOrder] = useState<Order | null>(null);
   const [isOrdersLoading, setIsLoading] = useState(true);
-  const [asaasPixPayload, setAsaasPixPayload] = useState<string | null>(null);
-  const [asaasError, setAsaasError] = useState<string | null>(null);
   const [redirectStatus, setRedirectStatus] = useState<string>('');
 
   useEffect(() => {
@@ -79,74 +77,6 @@ export default function OrderConfirmationPage() {
 
     fetchOrder();
   }, [params.id, lastOrder, router]);
-
-  useEffect(() => {
-    if (!order) return;
-    if (order.paymentMethod !== 'Pix') return;
-    if (order.asaas?.pix?.payload) {
-      setAsaasPixPayload(order.asaas.pix.payload || null);
-      return;
-    }
-
-    let canceled = false;
-    setAsaasError(null);
-
-    fetch('/api/asaas/pix', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        orderId: order.id,
-        amount: order.total,
-        customer: {
-          name: order.customer.name,
-          cpfCnpj: order.customer.cpf || '',
-          email: order.customer.email || '',
-          phone: order.customer.phone || '',
-          zip: order.customer.zip || '',
-          address: order.customer.address || '',
-          number: order.customer.number || '',
-          complement: order.customer.complement || '',
-          neighborhood: order.customer.neighborhood || '',
-          city: order.customer.city || '',
-          state: order.customer.state || '',
-        },
-      }),
-    })
-      .then(async (res) => {
-        const data = await res.json().catch(() => null);
-        if (!res.ok) {
-          const msg = typeof data?.error === 'string' ? data.error : 'Falha ao gerar PIX no Asaas.';
-          throw new Error(msg);
-        }
-        return data as any;
-      })
-      .then(async (data) => {
-        const payload = String(data?.pix?.payload || '');
-        if (!payload) throw new Error('PIX do Asaas retornou payload vazio.');
-        if (canceled) return;
-        setAsaasPixPayload(payload);
-        const nextAsaas = {
-          customerId: String(data?.asaasCustomerId || ''),
-          paymentId: String(data?.asaasPaymentId || ''),
-          status: data?.status ?? null,
-          pix: {
-            payload,
-            encodedImage: data?.pix?.encodedImage ?? null,
-            expirationDate: data?.pix?.encodedImage ?? null,
-          },
-          updatedAt: new Date().toISOString(),
-        };
-        setOrder((prev) => (prev ? { ...prev, asaas: nextAsaas } : prev));
-      })
-      .catch((e) => {
-        if (canceled) return;
-        setAsaasError(e instanceof Error ? e.message : 'Falha ao gerar PIX no Asaas.');
-      });
-
-    return () => {
-      canceled = true;
-    };
-  }, [order]);
 
   const whatsappUrl = useMemo(() => {
     if (!order || !settings.storePhone) return '';
@@ -239,7 +169,6 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
     if (order.paymentMethod !== 'Pix' && order.paymentMethod !== 'Crediário') return null;
 
     if (order.paymentMethod === 'Pix') {
-      if (asaasPixPayload) return asaasPixPayload;
       if (settings.pixKey) {
         const { pixKey, storeName, storeCity } = settings;
         return generatePixPayload(pixKey, storeName, storeCity, order.id, order.total);
@@ -261,7 +190,7 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
     }
 
     return generatePixPayload(pixKey, storeName, storeCity, txid, amount);
-  }, [order, settings, asaasPixPayload]);
+  }, [order, settings]);
 
   if (isOrdersLoading || !order) {
     return (
@@ -354,9 +283,6 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
                   </div>
                 )}
               </div>
-              {asaasError && order.paymentMethod === 'Pix' && (
-                <p className="mt-4 text-xs text-destructive">{asaasError}</p>
-              )}
               {pixPayload && (
                 <div className="mt-6">
                   <p className="font-semibold mb-2 text-primary">

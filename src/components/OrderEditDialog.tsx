@@ -37,13 +37,8 @@ import {
     History,
     Printer,
     Loader2,
-    ExternalLink,
-    RefreshCw,
-    Zap,
     CheckCircle2
 } from 'lucide-react';
-import { generateAsaasChargesAction, syncAsaasStatusesAction, cancelAsaasChargeAction, isAsaasConfiguredAction } from '@/app/actions/admin/asaas';
-import type { AsaasInstallmentCharge } from '@/lib/types';
 import {
     Table,
     TableBody,
@@ -130,17 +125,6 @@ export function OrderEditDialog({ open, onOpenChange, order, onOrderUpdated }: O
     const [orderDateInput, setOrderDateInput] = useState<Date | undefined>(undefined);
     const [orderDatePopoverOpen, setOrderDatePopoverOpen] = useState(false);
     const [isOrderDateUpdating, setIsOrderDateUpdating] = useState(false);
-    const [isAsaasConfigured, setIsAsaasConfigured] = useState(false);
-
-    useEffect(() => {
-        isAsaasConfiguredAction().then(setIsAsaasConfigured);
-    }, []);
-
-    // Asaas state
-    const [asaasCharges, setAsaasCharges] = useState<AsaasInstallmentCharge[]>([]);
-    const [isGeneratingAsaas, setIsGeneratingAsaas] = useState(false);
-    const [isSyncingAsaas, setIsSyncingAsaas] = useState(false);
-
     // Payment Popover State
     const [paymentPopoverOpen, setPaymentPopoverOpen] = useState<number | null>(null);
     const [paymentAmountInput, setPaymentAmountInput] = useState<string>('');
@@ -165,7 +149,6 @@ export function OrderEditDialog({ open, onOpenChange, order, onOrderUpdated }: O
             setDiscountInput(order.discount || 0);
             setDownPaymentInput(0);
             setOrderDateInput(safeParseDate(order.createdAt || order.date));
-            setAsaasCharges((order.asaas?.charges as AsaasInstallmentCharge[]) || []);
         }
     }, [order?.id]);
 
@@ -460,50 +443,6 @@ export function OrderEditDialog({ open, onOpenChange, order, onOrderUpdated }: O
 
         const encodedMessage = encodeURIComponent(message);
         window.open(`https://wa.me/55${phone}?text=${encodedMessage}`, '_blank');
-    };
-
-    const handleGenerateAsaasCharges = async () => {
-        if (!order || !user || isGeneratingAsaas) return;
-        setIsGeneratingAsaas(true);
-        try {
-            const res = await generateAsaasChargesAction(order.id, user);
-            if (res.success) {
-                setAsaasCharges((res as any).data.charges || []);
-                toast({ title: 'Cobranças geradas!', description: 'As cobranças foram criadas no Asaas com sucesso.' });
-            } else {
-                toast({ title: 'Erro', description: (res as any).error, variant: 'destructive' });
-            }
-        } finally {
-            setIsGeneratingAsaas(false);
-        }
-    };
-
-    const handleSyncAsaasStatuses = async () => {
-        if (!order || !user || isSyncingAsaas) return;
-        setIsSyncingAsaas(true);
-        try {
-            const res = await syncAsaasStatusesAction(order.id, user);
-            if (res.success) {
-                setAsaasCharges((res as any).data.charges || []);
-                toast({ title: 'Status sincronizado!', description: 'Status das cobranças atualizado do Asaas.' });
-            } else {
-                toast({ title: 'Erro', description: (res as any).error, variant: 'destructive' });
-            }
-        } finally {
-            setIsSyncingAsaas(false);
-        }
-    };
-
-    const handleCancelAsaasCharge = async (installmentNumber: number) => {
-        if (!order || !user) return;
-        if (!confirm(`Cancelar a cobrança da parcela ${installmentNumber} no Asaas?`)) return;
-        const res = await cancelAsaasChargeAction(order.id, installmentNumber, user);
-        if (res.success) {
-            setAsaasCharges((res as any).data.charges || []);
-            toast({ title: 'Cobrança cancelada', description: `Parcela ${installmentNumber} cancelada no Asaas.` });
-        } else {
-            toast({ title: 'Erro', description: (res as any).error, variant: 'destructive' });
-        }
     };
 
     if (!order) return null;
@@ -1000,86 +939,6 @@ export function OrderEditDialog({ open, onOpenChange, order, onOrderUpdated }: O
                                     </TableBody>
                                 </Table>
                             </CardContent>
-                        </Card>
-                    )}
-
-                    {order.paymentMethod === 'Crediário' && isManagerOrAdmin && isAsaasConfigured && (
-                        <Card>
-                            <CardHeader className="flex-row items-center justify-between space-y-0 pb-4">
-                                <div className="flex items-center gap-4">
-                                    <Zap className="w-8 h-8 text-violet-600" />
-                                    <div>
-                                        <CardTitle className="text-lg">Cobranças Asaas</CardTitle>
-                                        <p className="text-xs text-muted-foreground mt-0.5">Gere cobranças por parcela via PIX/Boleto</p>
-                                    </div>
-                                </div>
-                                <div className="flex gap-2">
-                                    {asaasCharges.length > 0 && (
-                                        <Button size="sm" variant="outline" onClick={handleSyncAsaasStatuses} disabled={isSyncingAsaas}>
-                                            {isSyncingAsaas ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
-                                            Sincronizar
-                                        </Button>
-                                    )}
-                                    <Button size="sm" onClick={handleGenerateAsaasCharges} disabled={isGeneratingAsaas} className="bg-violet-600 hover:bg-violet-700 text-white">
-                                        {isGeneratingAsaas ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Zap className="mr-2 h-4 w-4" />}
-                                        Gerar Cobranças
-                                    </Button>
-                                </div>
-                            </CardHeader>
-                            {asaasCharges.length > 0 && (
-                                <CardContent>
-                                    <Table>
-                                        <TableHeader>
-                                            <TableRow>
-                                                <TableHead>Parcela</TableHead>
-                                                <TableHead>Status</TableHead>
-                                                <TableHead className="text-right">Ações</TableHead>
-                                            </TableRow>
-                                        </TableHeader>
-                                        <TableBody>
-                                            {asaasCharges.map((charge) => {
-                                                const statusMap: Record<string, { label: string; color: string }> = {
-                                                    PENDING: { label: 'Pendente', color: 'bg-yellow-100 text-yellow-800' },
-                                                    RECEIVED: { label: 'Pago', color: 'bg-green-100 text-green-800' },
-                                                    CONFIRMED: { label: 'Confirmado', color: 'bg-green-100 text-green-800' },
-                                                    OVERDUE: { label: 'Vencida', color: 'bg-red-100 text-red-800' },
-                                                    REFUNDED: { label: 'Estornado', color: 'bg-gray-100 text-gray-800' },
-                                                    CANCELLED: { label: 'Cancelado', color: 'bg-gray-100 text-gray-800' },
-                                                };
-                                                const s = statusMap[charge.status] || { label: charge.status, color: 'bg-gray-100 text-gray-800' };
-                                                const isCancellable = !['RECEIVED', 'CONFIRMED', 'REFUNDED', 'CANCELLED'].includes(charge.status);
-                                                return (
-                                                    <TableRow key={charge.installmentNumber}>
-                                                        <TableCell className="font-medium">{charge.installmentNumber}ª Parcela</TableCell>
-                                                        <TableCell>
-                                                            <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${s.color}`}>
-                                                                {s.label}
-                                                            </span>
-                                                        </TableCell>
-                                                        <TableCell className="text-right">
-                                                            <div className="flex justify-end gap-2">
-                                                                {charge.invoiceUrl && (
-                                                                    <Button size="sm" variant="outline" className="h-8 gap-1 text-violet-700 border-violet-200 hover:bg-violet-50" asChild>
-                                                                        <a href={charge.invoiceUrl} target="_blank" rel="noopener noreferrer">
-                                                                            <ExternalLink className="h-3.5 w-3.5" />
-                                                                            Fatura
-                                                                        </a>
-                                                                    </Button>
-                                                                )}
-                                                                {isCancellable && (
-                                                                    <Button size="sm" variant="outline" className="h-8 w-8 p-0 text-destructive border-destructive/20 hover:bg-destructive/10" onClick={() => handleCancelAsaasCharge(charge.installmentNumber)}>
-                                                                        <X className="h-4 w-4" />
-                                                                    </Button>
-                                                                )}
-                                                            </div>
-                                                        </TableCell>
-                                                    </TableRow>
-                                                );
-                                            })}
-                                        </TableBody>
-                                    </Table>
-                                </CardContent>
-                            )}
                         </Card>
                     )}
 

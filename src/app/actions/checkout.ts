@@ -82,7 +82,8 @@ export async function createOrderAction(orderData: any, customerData: any) {
             };
         }
 
-        // Comissão, "comissão paga", cobrança Asaas e autoria vêm do servidor, não do
+        // Comissão, "comissão paga" e autoria vêm do servidor, não do navegador; o campo
+        // histórico `asaas` (integração removida) nunca é gravado a partir do
         // navegador: antes um vendedor podia criar o pedido já com a comissão que quisesse.
         const {
             commission: _c, commissionPaid: _cp, commissionDate: _cd, isCommissionManual: _cm,

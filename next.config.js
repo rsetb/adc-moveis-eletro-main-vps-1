@@ -3,7 +3,9 @@ const nextConfig = {
   reactStrictMode: true,
   experimental: {
     serverActions: {
-      bodySizeLimit: '10mb',
+      // Pastas aceitam arquivos de até 10 MB, que viajam em base64 (~35% maiores).
+      // Com '10mb' arquivos de 7,5 a 10 MB falhavam, apesar do aviso da tela.
+      bodySizeLimit: '15mb',
     },
   },
   images: {

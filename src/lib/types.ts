@@ -48,12 +48,6 @@ export type StoreBanner = {
   active: boolean;
 };
 
-export type AsaasSettings = {
-  env?: 'sandbox' | 'production';
-  accessToken?: string;
-  webhookToken?: string;
-};
-
 
 export type Product = {
   id: string;
@@ -149,29 +143,15 @@ export type Installment = {
 
 export type PaymentMethod = 'Crediário' | 'Pix' | 'Dinheiro' | 'Cartão Crédito' | 'Cartão Débito';
 
-export type AsaasInstallmentCharge = {
-  installmentNumber: number;
-  chargeId: string;
-  status: string;
-  invoiceUrl: string;
-  createdAt: string;
-};
-
+/**
+ * Dados HISTÓRICOS do Asaas gravados em pedidos antigos (a integração foi
+ * removida). Só são lidos para mostrar se um Pix antigo pago pelo Asaas foi pago.
+ */
 export type AsaasPaymentInfo = {
-  customerId?: string;
-  // Per-installment charges (new flow)
-  charges?: AsaasInstallmentCharge[];
-  // Legacy single-payment fields
   paymentId?: string;
   status?: string | null;
-  lastEvent?: string;
-  updatedAt?: string;
   paidAt?: string | null;
-  pix?: {
-    payload?: string;
-    encodedImage?: string | null;
-    expirationDate?: string | null;
-  };
+  [key: string]: unknown;
 };
 
 export type Order = {

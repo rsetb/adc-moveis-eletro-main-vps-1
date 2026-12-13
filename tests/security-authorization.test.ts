@@ -9,7 +9,6 @@ import { payCommissionAction, reverseCommissionPaymentAction } from '../src/app/
 import { openCashRegisterAction } from '../src/app/actions/admin/cash';
 import { addStockEntryAction, adjustStockAction } from '../src/app/actions/admin/stock';
 import { rejectTemporaryOrderToTrashAction, restoreTemporaryOrderFromTrashAction } from '../src/app/actions/admin/pending-orders';
-import { generateAsaasChargesAction } from '../src/app/actions/admin/asaas';
 import { getRecentPriceChangesAction } from '../src/app/actions/admin/price-changes';
 import { POST as itauWebhookPost, GET as itauWebhookGet } from '../src/app/api/itau/webhook/route';
 import { NextRequest } from 'next/server';
@@ -152,13 +151,6 @@ test('Server Actions: rejectTemporaryOrderToTrashAction e restoreTemporaryOrderF
   const resRestore = await restoreTemporaryOrderFromTrashAction('temp-1', forgedUser);
   assert.equal(resRestore.success, false);
   assert.match(String(resRestore.error), /Sessão inválida ou ausente/i);
-});
-
-test('Server Actions: generateAsaasChargesAction rejeita sem sessão', async () => {
-  const forgedUser: any = { id: 'admin', role: 'admin' };
-  const res = await generateAsaasChargesAction('order-1', forgedUser);
-  assert.equal(res.success, false);
-  assert.match(String(res.error), /Sessão inválida ou ausente/i);
 });
 
 test('Server Actions: getRecentPriceChangesAction rejeita sem sessão', async () => {

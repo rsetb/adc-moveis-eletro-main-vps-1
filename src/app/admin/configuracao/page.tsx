@@ -14,7 +14,7 @@ import { useAdmin, useAdminData } from '@/context/AdminContext';
 import { useAuth } from '@/context/AuthContext';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { Settings, Save, FileDown, Upload, AlertTriangle, RotateCcw, Trash2, Lock, History, User, Calendar, Shield, Image as ImageIcon, Clock, Package, DollarSign, Users, ShoppingCart, KeyRound, Truck, Plus, X } from 'lucide-react';
-import type { RolePermissions, UserRole, AppSection, StoreSettings, CustomerInfo, AsaasSettings, DeliveryZone } from '@/lib/types';
+import type { RolePermissions, UserRole, AppSection, StoreSettings, CustomerInfo, DeliveryZone } from '@/lib/types';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { useAudit } from '@/context/AuditContext';
@@ -32,7 +32,7 @@ import { Switch } from '@/components/ui/switch';
 import { useData } from '@/context/DataContext';
 import { maskPhone, onlyDigits } from '@/lib/utils';
 import { validatePixKey } from '@/lib/pix';
-import { getAsaasSettingsAction, updateAsaasSettingsAction, getCustomerCodeCounterAction, updateCustomerCodeCounterAction } from '@/app/actions/settings';
+import { getCustomerCodeCounterAction, updateCustomerCodeCounterAction } from '@/app/actions/settings';
 import FreightAccessSettings from '@/components/FreightAccessSettings';
 import BannerSettingsCard from '@/components/BannerSettingsCard';
 
@@ -63,11 +63,6 @@ const settingsSchema = z.object({
   privacyEmail: z.string().email('E-mail inválido.').optional().or(z.literal('')),
 });
 
-const asaasSchema = z.object({
-  env: z.enum(['sandbox', 'production']).optional(),
-  accessToken: z.string().optional(),
-  webhookToken: z.string().optional(),
-});
 
 
 
@@ -175,7 +170,6 @@ export default function ConfiguracaoPage() {
   const [localZones, setLocalZones] = useState<DeliveryZone[]>([]);
   const [zonesSaved, setZonesSaved] = useState(false);
 
-  const [isAsaasLoading, setIsAsaasLoading] = useState(false);
 
   const form = useForm<z.infer<typeof settingsSchema>>({
     resolver: zodResolver(settingsSchema),
@@ -195,15 +189,6 @@ export default function ConfiguracaoPage() {
       storeEmail: '',
       privacyOfficer: '',
       privacyEmail: '',
-    },
-  });
-
-  const asaasForm = useForm<z.infer<typeof asaasSchema>>({
-    resolver: zodResolver(asaasSchema),
-    defaultValues: {
-      env: 'production',
-      accessToken: '',
-      webhookToken: '',
     },
   });
 
@@ -230,28 +215,6 @@ export default function ConfiguracaoPage() {
     }
   }, [permissionsLoading, permissions]);
 
-  useEffect(() => {
-    if (user?.role !== 'admin') {
-      asaasForm.reset({ env: 'production', accessToken: '', webhookToken: '' });
-      return;
-    }
-    setIsAsaasLoading(true);
-    const fetchAsaasSettings = async () => {
-      try {
-        const res = await getAsaasSettingsAction();
-        if (!res.success || !res.data) return;
-        const asaasData = res.data as AsaasSettings;
-        asaasForm.reset({
-          env: asaasData.env || 'production',
-          accessToken: asaasData.accessToken || '',
-          webhookToken: asaasData.webhookToken || '',
-        });
-      } finally {
-        setIsAsaasLoading(false);
-      }
-    };
-    fetchAsaasSettings();
-  }, [user?.role, asaasForm]);
 
 
 
@@ -423,34 +386,6 @@ export default function ConfiguracaoPage() {
         ...localPermissions,
         vendedor_externo: ['minhas-comissoes'],
       });
-    }
-  };
-
-  const asaasWebhookUrl = useMemo(() => {
-    if (typeof window === 'undefined') return '';
-    const origin = window.location.origin;
-    return `${origin}/api/asaas/webhook`;
-  }, []);
-
-  const onSubmitAsaas = async (values: z.infer<typeof asaasSchema>) => {
-    if (user?.role !== 'admin') return;
-    try {
-      setIsAsaasLoading(true);
-      const cleaned: Partial<AsaasSettings> = {};
-      if (values.env) cleaned.env = values.env;
-      if ((values.accessToken || '').trim()) cleaned.accessToken = values.accessToken!.trim();
-      if ((values.webhookToken || '').trim()) cleaned.webhookToken = values.webhookToken!.trim();
-
-      const res = await updateAsaasSettingsAction(cleaned);
-      if (!res.success) throw new Error(res.error);
-
-      logAction('Atualização de Configurações', 'Configurações do Asaas foram alteradas.', user);
-      toast({ title: 'Configurações Salvas!', description: 'As configurações do Asaas foram atualizadas.' });
-    } catch (e) {
-      console.error('Error updating Asaas settings:', e);
-      toast({ title: 'Erro', description: 'Não foi possível salvar as configurações do Asaas.', variant: 'destructive' });
-    } finally {
-      setIsAsaasLoading(false);
     }
   };
 
@@ -685,101 +620,6 @@ export default function ConfiguracaoPage() {
           </Form>
         </CardContent>
       </Card>
-
-      {user?.role === 'admin' && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <DollarSign className="h-6 w-6" />
-              Asaas
-            </CardTitle>
-            <CardDescription>
-              Configure o ambiente e os tokens do Asaas para cobranças PIX e webhook.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Form {...asaasForm}>
-              <form onSubmit={asaasForm.handleSubmit(onSubmitAsaas)} className="space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <FormField
-                    control={asaasForm.control}
-                    name="env"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Ambiente</FormLabel>
-                        <FormControl>
-                          <Input placeholder="sandbox ou production" {...field} />
-                        </FormControl>
-                        <FormDescription>
-                          Use <strong>sandbox</strong> para testes e <strong>production</strong> para produção.{' '}
-                          <a href="https://sandbox.asaas.com" target="_blank" rel="noopener noreferrer" className="text-primary underline">Acessar sandbox</a>
-                          {' · '}
-                          <a href="https://www.asaas.com" target="_blank" rel="noopener noreferrer" className="text-primary underline">Acessar produção</a>
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormItem>
-                    <FormLabel>URL do Webhook</FormLabel>
-                    <FormControl>
-                      <Input value={asaasWebhookUrl} readOnly />
-                    </FormControl>
-                    <FormDescription>
-                      Cadastre esta URL em{' '}
-                      <a href="https://www.asaas.com/config/notificacoes/webhook" target="_blank" rel="noopener noreferrer" className="text-primary underline">Minha Conta → Integrações → Webhook</a>{' '}
-                      no painel do Asaas.
-                    </FormDescription>
-                  </FormItem>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <FormField
-                    control={asaasForm.control}
-                    name="accessToken"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Access Token (API Key)</FormLabel>
-                        <FormControl>
-                          <Input type="password" placeholder="Cole aqui sua API Key do Asaas" {...field} />
-                        </FormControl>
-                        <FormDescription>
-                          Acesse{' '}
-                          <a href="https://www.asaas.com/config/integracoes" target="_blank" rel="noopener noreferrer" className="text-primary underline">Minha Conta → Integrações → API Key</a>{' '}
-                          para copiar seu token.
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={asaasForm.control}
-                    name="webhookToken"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Token do Webhook</FormLabel>
-                        <FormControl>
-                          <Input type="password" placeholder="Defina um token e configure no Asaas" {...field} />
-                        </FormControl>
-                        <FormDescription>
-                          Crie um token aqui, depois cadastre-o em{' '}
-                          <a href="https://www.asaas.com/config/notificacoes/webhook" target="_blank" rel="noopener noreferrer" className="text-primary underline">Webhook → campo "Token de autenticação"</a>.
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-
-                <Button type="submit" disabled={isAsaasLoading}>
-                  <Save className="mr-2 h-4 w-4" />
-                  Salvar Asaas
-                </Button>
-              </form>
-            </Form>
-          </CardContent>
-        </Card>
-      )}
 
       {user?.role === 'admin' && (
         <Card>

@@ -46,7 +46,7 @@ function assertOrderAccess(session: { role: string; userId: string }, order: { s
 /** Campos do pedido que só admin e gerente podem alterar direto. */
 const MANAGEMENT_ONLY_FIELDS = [
     'commission', 'commissionDate', 'commissionPaid', 'isCommissionManual',
-    'asaas', 'source', 'createdById', 'createdByName', 'createdByRole', 'createdIp',
+    'source', 'createdById', 'createdByName', 'createdByRole', 'createdIp',
 ];
 
 const toCents = (v: number) => Math.round(v * 100);
@@ -638,7 +638,7 @@ const UPDATABLE_ORDER_FIELDS = [
     'attachments', 'sellerId', 'sellerName', 'commission',
     'commissionDate', 'commissionPaid', 'isCommissionManual',
     'observations', 'source', 'createdById', 'createdByName',
-    'createdByRole', 'createdIp', 'asaas', 'deliveryFeePaid'
+    'createdByRole', 'createdIp', 'deliveryFeePaid'
 ];
 
 // Update Order Details (General) - Only sends valid, updatable fields to Prisma
@@ -662,7 +662,7 @@ export async function updateOrderDetailsAction(orderId: string, data: Record<str
             deny(['sellerId', 'sellerName', 'deliveryFee']);
         }
         if (!MANAGEMENT_ROLES.includes(session.role)) {
-            // Comissão (valor, "paga", manual), cobrança Asaas, cliente e autoria do
+            // Comissão (valor, "paga", manual), cliente e autoria do
             // pedido: só admin e gerente. Antes um vendedor podia aumentar a própria
             // comissão ou marcar o pedido como pago no Pix chamando a ação direto.
             deny([...MANAGEMENT_ONLY_FIELDS, 'customer']);
