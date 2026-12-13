@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
 import { useData } from '@/context/DataContext';
 import { getSettingsAction } from '@/app/actions/settings';
 import { getOrderForCarnetAction } from '@/app/actions/orders-fetcher';
-import { recordOrderPrintAction, updateOrderDetailsAction } from '@/app/actions/admin/orders';
+import { recordOrderPrintAction } from '@/app/actions/admin/orders';
 import { useAuth } from '@/context/AuthContext';
 
 
@@ -39,11 +39,15 @@ const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
 };
 
-const CarnetContent = ({ order, settings, pixPayload, productCodeById, deliveryFeePaid, onMarkDeliveryFeePaid }: { order: Order; settings: StoreSettings, pixPayload: string | null, productCodeById: Map<string, string>, deliveryFeePaid: boolean, onMarkDeliveryFeePaid: () => void }) => {
+const CarnetContent = ({ order, settings, pixPayload, productCodeById, deliveryFeePaid }: { order: Order; settings: StoreSettings, pixPayload: string | null, productCodeById: Map<string, string>, deliveryFeePaid: boolean }) => {
     // ... (component implementation remains exactly the same)
     const [expandedHistory, setExpandedHistory] = useState<number | null>(null);
     const subtotal = useMemo(() => order.items.reduce((acc, item) => acc + (item.price * item.quantity), 0), [order.items]);
-    const totalPedido = useMemo(() => Math.max(0, subtotal - (order.discount || 0)), [subtotal, order.discount]);
+    // A taxa de entrega entra no total (e nas parcelas), como no pedido.
+    const totalPedido = useMemo(
+        () => Math.max(0, subtotal - (order.discount || 0) + (order.deliveryFee || 0)),
+        [subtotal, order.discount, order.deliveryFee]
+    );
     const entrada = order.downPayment || 0;
     const totalFinanciado = useMemo(() => {
         const financedFromInstallments = (order.installmentDetails || []).reduce((sum, inst) => sum + (inst.amount || 0), 0);
@@ -430,12 +434,6 @@ export default function CarnetPage() {
         );
     }, [nextPendingInstallment, order, settings]);
 
-    const handleMarkDeliveryFeePaid = async () => {
-        if (!order) return;
-        setDeliveryFeePaid(true);
-        await updateOrderDetailsAction(order.id, { deliveryFeePaid: true }, user);
-    };
-
     const handlePrint = (layout: 'default' | 'a4') => {
         document.body.classList.remove('print-layout-default', 'print-layout-a4');
         document.body.classList.add(`print-layout-${layout}`);
@@ -511,10 +509,10 @@ export default function CarnetPage() {
 
                 <main className="w-full bg-white text-black p-4 print:p-0 print:shadow-none print-default:grid print-default:grid-cols-2 print-default:gap-x-2 print-a4:flex print-a4:flex-col">
                     <div className="print-default:border-r print-default:border-dashed print-default:border-black print-default:pr-2">
-                        <CarnetContent order={order} settings={settings} pixPayload={pixPayload} productCodeById={productCodeById} deliveryFeePaid={deliveryFeePaid} onMarkDeliveryFeePaid={handleMarkDeliveryFeePaid} />
+                        <CarnetContent order={order} settings={settings} pixPayload={pixPayload} productCodeById={productCodeById} deliveryFeePaid={deliveryFeePaid} />
                     </div>
                     <div className="hidden print-default:block print-default:pl-2">
-                        <CarnetContent order={order} settings={settings} pixPayload={pixPayload} productCodeById={productCodeById} deliveryFeePaid={deliveryFeePaid} onMarkDeliveryFeePaid={handleMarkDeliveryFeePaid} />
+                        <CarnetContent order={order} settings={settings} pixPayload={pixPayload} productCodeById={productCodeById} deliveryFeePaid={deliveryFeePaid} />
                     </div>
                 </main>
             </div>

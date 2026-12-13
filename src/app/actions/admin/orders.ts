@@ -410,11 +410,13 @@ export async function updateOrderStatusAction(orderId: string, status: Order['st
 
             const updateData: any = { status: newStatus };
 
-            // Regra da loja (a tela mostra "Comissão (5%)"): ao entregar, 5% do total.
+            // Regra da loja (a tela mostra "Comissão (5%)"): ao entregar, 5% do total
+            // SEM a taxa de entrega (frete não é venda; antes rendia comissão).
             // Comissão já PAGA nunca muda (antes era sobrescrita e o relatório de
             // comissões deixava de bater com o que foi pago), nem a definida à mão.
             if (newStatus === 'Entregue' && !order.commissionPaid && !order.isCommissionManual) {
-                updateData.commission = toCents((order.total || 0) * 0.05) / 100;
+                const base = Math.max(0, Number(order.total || 0) - Number((order as any).deliveryFee || 0));
+                updateData.commission = toCents(base * 0.05) / 100;
             }
 
             console.log('[updateOrderStatusAction] Before update status:', currentStatus, '->', newStatus);

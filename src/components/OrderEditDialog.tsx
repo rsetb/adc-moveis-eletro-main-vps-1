@@ -295,16 +295,6 @@ export function OrderEditDialog({ open, onOpenChange, order, onOrderUpdated }: O
         }
     };
 
-    const handleMarkDeliveryFeePaid = async () => {
-        if (!order || !user || isDeliveryFeeUpdating) return;
-        setIsDeliveryFeeUpdating(true);
-        try {
-            await updateOrderDetails(order.id, { deliveryFeePaid: true }, auditLogAction, user);
-        } finally {
-            setIsDeliveryFeeUpdating(false);
-        }
-    };
-
     const handleAddDownPayment = async () => {
         if (!order || !user || isDownPaymentUpdating) return;
         if (isNaN(downPaymentInput) || downPaymentInput <= 0) {
@@ -659,20 +649,17 @@ export function OrderEditDialog({ open, onOpenChange, order, onOrderUpdated }: O
                                                     </Button>
                                                 </div>
                                             </div>
+                                            {/* A taxa está no total e é paga junto com as parcelas (ou à vista).
+                                                O antigo "Marcar como Pago" não lançava no caixa nem abatia das
+                                                parcelas: o cliente podia pagar a taxa duas vezes. */}
                                             {order.deliveryFeePaid ? (
                                                 <span className="inline-flex items-center gap-1 text-xs text-green-600 font-semibold">
-                                                    <CheckCircle2 className="h-3.5 w-3.5" /> Frete pago
+                                                    <CheckCircle2 className="h-3.5 w-3.5" /> Frete pago (marcado antes)
                                                 </span>
                                             ) : (
-                                                <Button
-                                                    size="sm"
-                                                    variant="outline"
-                                                    className="h-7 text-xs w-fit"
-                                                    onClick={handleMarkDeliveryFeePaid}
-                                                    disabled={isDeliveryFeeUpdating || !canEditDiscountAndDownPayment}
-                                                >
-                                                    <CheckCircle2 className="mr-1 h-3.5 w-3.5" /> Marcar como Pago
-                                                </Button>
+                                                <span className="text-xs text-muted-foreground">
+                                                    Incluída no total e nas parcelas.
+                                                </span>
                                             )}
                                         </div>
                                     ) : (
