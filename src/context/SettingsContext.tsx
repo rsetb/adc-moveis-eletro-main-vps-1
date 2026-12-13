@@ -21,10 +21,9 @@ const initialSettings: StoreSettings = {
     commercialHourStart: '08:00',
     commercialHourEnd: '18:00',
     solicitationsTrashRetentionDays: 30,
-    deliveryZones: [
-        { name: 'Sapiranga-Coité', fee: 25, keywords: ['sapiranga'], cepPrefixes: ['6083'], showInNotice: true },
-        { name: 'Edson Queiroz', fee: 30, keywords: ['edson queiroz'], cepPrefixes: [], showInNotice: true },
-    ],
+    // Sem taxas de exemplo: elas apareciam no aviso e no checkout antes de as
+    // taxas reais da loja carregarem (ou se o carregamento falhasse).
+    deliveryZones: [],
 };
 
 interface SettingsContextType {

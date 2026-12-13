@@ -15,11 +15,15 @@ const NOTICE_KEY = 'sapiranga_notice_v5';
 
 export default function PublicPageLayout({ children }: { children: ReactNode }) {
     const [open, setOpen] = useState(false);
-    const { settings } = useSettings();
+    const { settings, isLoading } = useSettings();
 
     const zones = (settings?.deliveryZones ?? []).filter(z => z.fee > 0 && (z.showInNotice ?? true));
 
     useEffect(() => {
+        // Só abre com as configurações da loja já carregadas. Antes abria na hora,
+        // com as taxas de exemplo do código, e trocava o conteúdo quando as
+        // taxas reais chegavam (parecia uma janela e depois outra).
+        if (isLoading) return;
         try {
             if (zones.length > 0 && !sessionStorage.getItem(NOTICE_KEY)) {
                 setOpen(true);
@@ -28,7 +32,7 @@ export default function PublicPageLayout({ children }: { children: ReactNode }) 
             // sessionStorage indisponível
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [zones.length]);
+    }, [isLoading, zones.length]);
 
     const handleClose = useCallback(() => {
         try { sessionStorage.setItem(NOTICE_KEY, '1'); } catch { /* ignore */ }
