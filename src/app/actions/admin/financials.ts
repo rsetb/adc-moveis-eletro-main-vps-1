@@ -4,7 +4,7 @@
 import { db } from '@/lib/db';
 import type { User, CommissionPayment, FinancialFilters, FinancialReport, OverdueInstallment, FinancialReportOrder } from '@/lib/types';
 import { revalidatePath } from 'next/cache';
-import { requireStaff } from '@/lib/auth-guard';
+import { requireAdmin, requireManagement, requireSection, requireStaff } from '@/lib/auth-guard';
 import {
     isValid, parse, parseISO, format,
     startOfDay, endOfDay, startOfMonth, endOfMonth,
@@ -66,23 +66,48 @@ export async function payCommissionAction(
     orderIds: string[], period: string, _user?: User | null,
 ) {
     try {
-        await requireStaff();
+        // A tela só mostra "Comissões a Pagar" para o admin; antes qualquer pessoa
+        // da equipe podia registrar pagamento chamando a ação direto.
+        await requireAdmin();
+        const ids = Array.from(new Set((Array.isArray(orderIds) ? orderIds : []).map(String))).slice(0, 5000);
+        if (ids.length === 0) throw new Error('Selecione ao menos um pedido para pagar a comissão.');
+
         const payment = await db.$transaction(async (tx: any) => {
-            if (orderIds.length > 0) {
-                // Atualização condicional: só "reivindica" pedidos ainda não pagos.
-                // Sob concorrência (duplo clique, duas abas), a segunda transação
-                // encontra commissionPaid=true (já commitado pela primeira) e
-                // o count não bate, evitando pagar a mesma comissão duas vezes.
-                const { count } = await tx.order.updateMany({
-                    where: { id: { in: orderIds }, commissionPaid: { not: true } },
-                    data: { commissionPaid: true, commissionDate: new Date().toISOString() },
-                });
-                if (count !== orderIds.length) {
-                    throw new Error('Uma ou mais comissões selecionadas já foram pagas. Atualize a página e tente novamente.');
-                }
+            // O valor pago é a soma das comissões dos pedidos, calculada aqui (antes
+            // vinha do navegador), e os pedidos têm que ser deste vendedor.
+            const orders = await tx.order.findMany({
+                where: { id: { in: ids } },
+                select: { id: true, sellerId: true, commission: true, status: true },
+            });
+            if (orders.length !== ids.length) throw new Error('Um ou mais pedidos não foram encontrados. Atualize a página.');
+            if (orders.some((o: any) => o.sellerId !== sellerId)) throw new Error('Um ou mais pedidos não são deste vendedor.');
+            if (orders.some((o: any) => o.status !== 'Entregue')) throw new Error('Só pedidos entregues têm comissão a pagar.');
+            const totalCents = orders.reduce((sum: number, o: any) => sum + Math.round((Number(o.commission) || 0) * 100), 0);
+            if (totalCents <= 0) throw new Error('Não há comissão a pagar nestes pedidos.');
+            if (Math.abs(totalCents - Math.round((Number(amount) || 0) * 100)) > 1) {
+                throw new Error('O valor das comissões mudou. Atualize a página e confira antes de pagar.');
+            }
+
+            // Atualização condicional: só "reivindica" pedidos ainda não pagos.
+            // Sob concorrência (duplo clique, duas abas), a segunda transação
+            // encontra commissionPaid=true (já commitado pela primeira) e
+            // o count não bate, evitando pagar a mesma comissão duas vezes.
+            const { count } = await tx.order.updateMany({
+                where: { id: { in: ids }, commissionPaid: { not: true } },
+                data: { commissionPaid: true, commissionDate: new Date().toISOString() },
+            });
+            if (count !== ids.length) {
+                throw new Error('Uma ou mais comissões selecionadas já foram pagas. Atualize a página e tente novamente.');
             }
             const newPayment = await tx.commissionPayment.create({
-                data: { sellerId, sellerName, amount, period, paymentDate: new Date().toISOString(), orderIds: orderIds as any },
+                data: {
+                    sellerId,
+                    sellerName: String(sellerName || '').slice(0, 200),
+                    amount: totalCents / 100,
+                    period: String(period || '').slice(0, 50),
+                    paymentDate: new Date().toISOString(),
+                    orderIds: ids as any,
+                },
             });
             return newPayment;
         });
@@ -96,7 +121,9 @@ export async function payCommissionAction(
 
 export async function reverseCommissionPaymentAction(paymentId: string, _user?: User | null) {
     try {
-        await requireStaff();
+        // Estorno só por admin e gerente (como na tela). Antes um vendedor podia
+        // estornar um pagamento já recebido e ter a mesma comissão paga de novo.
+        await requireManagement();
         await db.$transaction(async (tx: any) => {
             const payment = await tx.commissionPayment.findUnique({ where: { id: paymentId } });
             if (!payment) throw new Error('Payment not found');
@@ -133,7 +160,8 @@ export async function getFinancialSummaryAction(
     filters: FinancialFilters,
 ): Promise<{ success: boolean; data?: FinancialReport; error?: string }> {
     try {
-        await requireStaff();
+        // Resumo financeiro da loja: só quem tem acesso à tela Financeiro.
+        await requireSection('financeiro');
         const { start, end } = getDateRange(filters);
         const today = startOfDay(new Date());
         const activeStatuses = ['Processando', 'Enviado', 'Entregue'];

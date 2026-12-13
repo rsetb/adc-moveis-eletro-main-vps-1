@@ -4,11 +4,11 @@ import { db } from '@/lib/db';
 import type { Product, User } from '@/lib/types';
 import { revalidatePath } from 'next/cache';
 import { notifyChange } from '@/lib/change-notifier';
-import { requireStaff } from '@/lib/auth-guard';
+import { requireSection } from '@/lib/auth-guard';
 
 export async function addProductAction(productData: any, _user?: User | null) {
     try {
-        const session = await requireStaff();
+        const session = await requireSection('produtos');
         const newProductId = `PROD-${Date.now().toString().slice(-6)}`;
         const newProductCode = Date.now().toString().slice(-6);
 
@@ -71,7 +71,7 @@ export async function addProductAction(productData: any, _user?: User | null) {
 
 export async function updateProductAction(product: Product, _user?: User | null) {
     try {
-        const session = await requireStaff();
+        const session = await requireSection('produtos');
         const id = product.id;
         const dataAiHint = (product as any)['data-ai-hint'] ?? (product as any).dataAiHint;
         const imageUrls = (product as any).imageUrls;
@@ -101,8 +101,19 @@ export async function updateProductAction(product: Product, _user?: User | null)
             dataAiHint: dataAiHint ?? undefined,
         };
 
-        if (typeof stockValue === 'number' && Number.isFinite(stockValue)) {
-            updateData.stock = stockValue;
+        if (!Number.isFinite(Number(product.price)) || Number(product.price) < 0) {
+            return { success: false, error: 'Preço inválido.' };
+        }
+
+        // Estoque: antes o número da tela era regravado em todo salvamento, e uma
+        // venda feita enquanto o produto estava aberto era desfeita. Agora só muda
+        // se a pessoa alterou o número, de forma condicional e com histórico.
+        const stockSeen = (product as any).stockSeen;
+        const wantsStockChange =
+            typeof stockValue === 'number' && Number.isFinite(stockValue) &&
+            typeof stockSeen === 'number' && stockValue !== stockSeen;
+        if (wantsStockChange && (!Number.isInteger(stockValue) || stockValue < 0)) {
+            return { success: false, error: 'O estoque deve ser um número inteiro igual ou maior que zero.' };
         }
 
         // Registrar alteração de preço se houver
@@ -110,6 +121,7 @@ export async function updateProductAction(product: Product, _user?: User | null)
             where: { id },
             select: { price: true, name: true }
         });
+        if (!existingProduct) return { success: false, error: 'Produto não encontrado.' };
 
         if (existingProduct && existingProduct.price !== product.price) {
             await (db as any).priceChange.create({
@@ -124,9 +136,31 @@ export async function updateProductAction(product: Product, _user?: User | null)
             });
         }
 
-        await db.product.update({
-            where: { id },
-            data: updateData
+        await db.$transaction(async (tx: any) => {
+            if (wantsStockChange) {
+                const res = await tx.product.updateMany({
+                    where: { id, stock: stockSeen },
+                    data: { stock: stockValue },
+                });
+                if (res.count !== 1) {
+                    throw new Error('O estoque deste produto mudou enquanto você editava (provavelmente uma venda). Reabra o produto e confira o estoque.');
+                }
+                await tx.stockMovement.create({
+                    data: {
+                        productId: id,
+                        productName: product.name || existingProduct.name,
+                        type: 'AJUSTE',
+                        quantity: Math.abs(stockValue - stockSeen),
+                        reason: `Ajuste pelo cadastro do produto (${stockValue - stockSeen > 0 ? '+' : ''}${stockValue - stockSeen} un. | ${stockSeen} → ${stockValue})`,
+                        createdById: session.userId,
+                        createdByName: session.name,
+                    },
+                });
+            }
+            await tx.product.update({
+                where: { id },
+                data: updateData
+            });
         });
         revalidatePath('/admin/produtos');
         notifyChange('products');
@@ -139,7 +173,7 @@ export async function updateProductAction(product: Product, _user?: User | null)
 
 export async function deleteProductAction(productId: string, _user?: User | null) {
     try {
-        await requireStaff();
+        await requireSection('produtos');
         await db.product.update({
             where: { id: productId },
             data: { deletedAt: new Date().toISOString() } as any

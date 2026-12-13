@@ -7,6 +7,30 @@ import { allocateNextCustomerCode, normalizeCustomerCodeInput, reserveCustomerCo
 import { matchesAllTokens, normalizeDigits, normalizeSearchText, splitTokens, type CustomerSearchFilters } from '@/lib/customer-search';
 import { getSession } from '@/lib/session';
 import { requireSession, requireStaff, requireAdmin } from '@/lib/auth-guard';
+import { stripCustomerSecrets } from '@/lib/customer-session';
+import bcrypt from 'bcryptjs';
+
+const isBcryptHash = (v: unknown) => typeof v === 'string' && v.startsWith('$2') && v.length >= 50;
+
+/**
+ * Senha digitada pela equipe no cadastro do cliente: vai para o banco só como
+ * hash (antes era gravada como texto legível até o cliente entrar a primeira vez).
+ * Vazio = não altera. Um hash enviado pelo navegador é ignorado: a equipe não
+ * escolhe hash, e telas antigas reenviavam o hash que receberam.
+ */
+async function hashCustomerPassword(raw: unknown): Promise<string | undefined> {
+    if (raw === undefined || raw === null) return undefined;
+    const password = String(raw);
+    if (password.trim() === '' || isBcryptHash(password)) return undefined;
+    if (password.length < 6 || password.length > 100) {
+        throw new Error('A senha do cliente deve ter de 6 a 100 caracteres.');
+    }
+    return bcrypt.hash(password, 10);
+}
+
+/** O hash da senha nunca vai para o navegador (LGPD: só o necessário). */
+const publicCustomer = (c: any) => stripCustomerSecrets(c);
+const publicCustomers = (list: any[]) => list.map(publicCustomer);
 
 export async function addCustomerAction(customerData: CustomerInfo, _user?: User | null) {
     try {
@@ -38,9 +62,11 @@ export async function addCustomerAction(customerData: CustomerInfo, _user?: User
             }
         }
 
-        const { source, ...customerFields } = customerData as any;
+        const { source, password: rawPassword, ...customerFields } = customerData as any;
+        const hashedPassword = await hashCustomerPassword(rawPassword);
         const dataBase: any = {
             ...customerFields,
+            ...(hashedPassword ? { password: hashedPassword } : {}),
             cpf: cpfToSave,
             code: normalizedCode,
             id: idToUse,
@@ -73,7 +99,7 @@ export async function addCustomerAction(customerData: CustomerInfo, _user?: User
         }
 
         revalidatePath('/admin/clientes');
-        return { success: true, data: createdCustomer as unknown as CustomerInfo };
+        return { success: true, data: publicCustomer(createdCustomer) as unknown as CustomerInfo };
     } catch (error: any) {
         // Handle race conditions for unique constraints
         if (error.code === 'P2002' && error.meta?.target?.includes('cpf')) {
@@ -94,9 +120,9 @@ export async function getCustomersAction() {
         await requireSession();
         const customers = await db.customer.findMany({
             take: 50000,
-            orderBy: { name: 'asc' }
+            orderBy: { name: 'asc' },
         });
-        return { success: true, data: customers as unknown as CustomerInfo[] };
+        return { success: true, data: publicCustomers(customers) as unknown as CustomerInfo[] };
     } catch (error: any) {
         return { success: false, error: error.message };
     }
@@ -299,7 +325,7 @@ export async function searchCustomersAdvancedAction(filters: CustomerSearchFilte
 
                     return true;
                 })
-                .map((c: any) => ({ ...(c as any), source: 'trash' })) as CustomerInfo[];
+                .map((c: any) => ({ ...publicCustomer(c), source: 'trash' })) as CustomerInfo[];
 
             if (tab === 'trash') {
                 return { success: true, data: trashResults };
@@ -312,7 +338,7 @@ export async function searchCustomersAdvancedAction(filters: CustomerSearchFilte
                 orderBy: { name: 'asc' }
             });
 
-            const activeResults = activeBlocked.map(c => ({ ...(c as any), source: c.blocked ? 'blocked' : 'active' }));
+            const activeResults = activeBlocked.map(c => ({ ...publicCustomer(c), source: c.blocked ? 'blocked' : 'active' }));
             const trashMapped = trashResults;
 
             // Combine and avoid duplicates (by ID or CPF)
@@ -335,7 +361,7 @@ export async function searchCustomersAdvancedAction(filters: CustomerSearchFilte
             take: 200,
             orderBy: { name: 'asc' }
         });
-        return { success: true, data: customers as unknown as CustomerInfo[] };
+        return { success: true, data: publicCustomers(customers) as unknown as CustomerInfo[] };
     } catch (error: any) {
         return { success: false, error: error.message };
     }
@@ -361,7 +387,9 @@ export async function updateCustomerAction(customerData: CustomerInfo, _user?: U
             }
         }
 
-        const { id, source, cpf, ...updateData } = customerData as any;
+        const { id, source, cpf, password: rawPassword, ...updateData } = customerData as any;
+        const hashedPassword = await hashCustomerPassword(rawPassword);
+        if (hashedPassword) updateData.password = hashedPassword;
 
         // CPF sempre normalizado (só dígitos) antes de checar duplicidade e salvar.
         if (cpf !== undefined) {
@@ -455,7 +483,8 @@ export async function getDeletedCustomersAction() {
 
         const customers = trash
             .map((t: any) => t?.data)
-            .filter(Boolean) as CustomerInfo[];
+            .filter(Boolean)
+            .map(publicCustomer) as CustomerInfo[];
 
         return { success: true, data: customers };
     } catch (error: any) {
@@ -471,6 +500,8 @@ export async function restoreCustomerFromTrashAction(customer: CustomerInfo, _us
         if (cpfDigits.length !== 11) {
             return { success: false, error: 'CPF inválido.' };
         }
+
+        const trashRow = await db.customerTrash.findFirst({ where: { cpf: cpfDigits } });
 
         let normalizedCode = normalizeCustomerCodeInput((customer as any)?.code);
         if (normalizedCode) {
@@ -501,7 +532,8 @@ export async function restoreCustomerFromTrashAction(customer: CustomerInfo, _us
             neighborhood: customer.neighborhood,
             city: customer.city,
             state: customer.state,
-            password: customer.password,
+            // A senha vem da cópia guardada na lixeira (o navegador não recebe mais o hash).
+            password: (trashRow?.data as any)?.password ?? undefined,
             observations: customer.observations,
             sellerId: customer.sellerId,
             sellerName: customer.sellerName,
@@ -528,7 +560,7 @@ export async function restoreCustomerFromTrashAction(customer: CustomerInfo, _us
         });
 
         revalidatePath('/admin/clientes');
-        return { success: true, data: saved as unknown as CustomerInfo };
+        return { success: true, data: publicCustomer(saved) as unknown as CustomerInfo };
     } catch (error: any) {
         return { success: false, error: error.message };
     }

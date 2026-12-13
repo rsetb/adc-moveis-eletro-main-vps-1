@@ -1,5 +1,7 @@
 import { getSession, type SessionPayload } from '@/lib/session';
-import type { UserRole } from '@/lib/types';
+import type { AppSection, RolePermissions, UserRole } from '@/lib/types';
+import { db } from '@/lib/db';
+import { ALL_SECTIONS, hasAccess, initialPermissions } from '@/lib/permissions';
 
 export class AuthError extends Error {
   code: string;
@@ -57,6 +59,23 @@ export async function requireStaff(): Promise<ValidatedSession> {
  */
 export async function requireManagement(): Promise<ValidatedSession> {
   return requireSession(['admin', 'gerente']);
+}
+
+/**
+ * Mesma regra do menu do painel: a seção precisa estar liberada para o perfil em
+ * Configurações → Permissões (ou no padrão, se nunca foi configurado). Antes as
+ * ações de caixa, estoque e produtos só conferiam se a pessoa era da equipe, e
+ * quem não via a tela podia chamar a ação direto.
+ */
+export async function requireSection(section: AppSection): Promise<ValidatedSession> {
+  const session = await requireStaff();
+  const config = await db.config.findUnique({ where: { key: 'rolePermissions' } });
+  const permissions = (config?.value as unknown as RolePermissions) || initialPermissions;
+  if (!hasAccess(session.role, section, permissions)) {
+    const label = ALL_SECTIONS.find((s) => s.id === section)?.label ?? section;
+    throw new AuthError(`Permissão negada: seu perfil não tem acesso a "${label}".`, 'FORBIDDEN', 403);
+  }
+  return session;
 }
 
 /**

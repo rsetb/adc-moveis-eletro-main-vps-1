@@ -4,7 +4,7 @@ import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import { notifyChange } from '@/lib/change-notifier';
 import type { StockMovement, User } from '@/lib/types';
-import { requireStaff } from '@/lib/auth-guard';
+import { requireSection, requireStaff } from '@/lib/auth-guard';
 
 function mapMovement(m: any): StockMovement {
     return {
@@ -83,13 +83,21 @@ export async function addStockEntryAction(
     _user?: User | null
 ) {
     try {
-        const session = await requireStaff();
+        // Só quem tem acesso à tela Estoque; quantidade e custo conferidos
+        // (antes entrada negativa ou com texto era aceita).
+        const session = await requireSection('estoque');
+        const quantity = Number(data.quantity);
+        const unitCost = Number(data.unitCost);
+        if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 1_000_000) {
+            return { success: false, error: 'Quantidade inválida: informe um número inteiro maior que zero.' };
+        }
+        if (!Number.isFinite(unitCost) || unitCost < 0 || unitCost > 10_000_000) {
+            return { success: false, error: 'Custo unitário inválido.' };
+        }
         const product = await db.product.findUnique({ where: { id: data.productId } });
         if (!product) return { success: false, error: 'Produto não encontrado.' };
 
-        const quantity = Number(data.quantity);
-        const unitCost = Number(data.unitCost);
-        const totalCost = quantity * unitCost;
+        const totalCost = Math.round(quantity * unitCost * 100) / 100;
 
         await db.$transaction(async (tx) => {
             await tx.product.update({
@@ -130,22 +138,30 @@ export async function adjustStockAction(
     _user?: User | null
 ) {
     try {
-        const session = await requireStaff();
+        const session = await requireSection('estoque');
         const product = await db.product.findUnique({ where: { id: data.productId } });
         if (!product) return { success: false, error: 'Produto não encontrado.' };
 
         const currentStock = Number(product.stock);
         const newStock = Number(data.newStock);
+        if (!Number.isInteger(newStock) || newStock < 0 || newStock > 1_000_000) {
+            return { success: false, error: 'Estoque inválido: informe um número inteiro igual ou maior que zero.' };
+        }
         const delta = newStock - currentStock;
 
         if (delta === 0) return { success: false, error: 'O estoque informado é igual ao atual.' };
         if (!data.reason?.trim()) return { success: false, error: 'Motivo é obrigatório para ajuste.' };
 
         await db.$transaction(async (tx) => {
-            await tx.product.update({
-                where: { id: data.productId },
+            // Só grava se o estoque ainda for o que a pessoa viu: antes uma venda feita
+            // no meio do ajuste era apagada (o ajuste regravava o número antigo).
+            const res = await tx.product.updateMany({
+                where: { id: data.productId, stock: currentStock },
                 data: { stock: newStock },
             });
+            if (res.count !== 1) {
+                throw new Error('O estoque deste produto mudou agora (provavelmente uma venda). Atualize a página e confira antes de ajustar.');
+            }
 
             await tx.stockMovement.create({
                 data: {

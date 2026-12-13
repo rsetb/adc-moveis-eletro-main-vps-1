@@ -6,7 +6,7 @@ import type { User, Product, CustomerInfo } from '@/lib/types';
 import { revalidatePath } from 'next/cache';
 import { normalizeCustomerCodeInput, reserveCustomerCodes, formatCustomerCode } from '@/lib/customer-code';
 import { normalizeDigits } from '@/lib/customer-search';
-import { requireAdmin, requireStaff } from '@/lib/auth-guard';
+import { requireAdmin, requireSection, requireStaff } from '@/lib/auth-guard';
 
 // --- Resets ---
 
@@ -83,7 +83,7 @@ export async function resetAllAdminDataAction(user: User | null) {
 
 export async function importProductsAction(products: Product[], _user?: User | null) {
     try {
-        await requireStaff();
+        await requireAdmin(); // a tela só mostra Importar para o admin
         // Produtos sem id (lista "solta", sem vir de um backup exportado) recebiam um id
         // aleatorio novo a cada importacao, entao reimportar o mesmo arquivo duas vezes
         // criava produtos duplicados (skipDuplicates so olha id, que nunca repetia).
@@ -260,7 +260,7 @@ export async function emptyTrashAction(user: User | null) {
 
 export async function restoreProductAction(id: string, _user?: User | null) {
     try {
-        await requireStaff();
+        await requireSection('produtos');
         await db.product.update({
             where: { id },
             data: { deletedAt: null }

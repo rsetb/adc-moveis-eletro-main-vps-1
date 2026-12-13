@@ -303,7 +303,9 @@ export default function ProductForm({ productToEdit, onFinished }: ProductFormPr
 
     try {
       if (productToEdit) {
-        await updateProduct({ ...productToEdit, ...productData, promotionEndDate: values.promotionEndDate?.toISOString() } as any, logAction, user);
+        // stockSeen: o estoque que estava na tela; o servidor só grava estoque se a
+        // pessoa mudou o número, e só se ninguém vendeu nesse meio-tempo.
+        await updateProduct({ ...productToEdit, ...productData, stockSeen: productToEdit.stock ?? 0, promotionEndDate: values.promotionEndDate?.toISOString() } as any, logAction, user);
       } else {
         await addProduct({ ...productData, promotionEndDate: values.promotionEndDate?.toISOString() } as any, logAction, user);
       }
