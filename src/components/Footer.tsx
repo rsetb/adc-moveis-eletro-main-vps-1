@@ -112,7 +112,7 @@ export default function Footer() {
           {settings.cnpj ? ` · CNPJ ${formatCnpj(settings.cnpj)}` : ''}
           {fullAddress ? ` · ${fullAddress}` : ''}
         </p>
-        <p>© {year} {settings.storeName || 'Catálogo Pro'}. Todos os direitos reservados.</p>
+        <p>© {year}. Todos os direitos reservados.</p>
       </div>
     </footer>
   );
