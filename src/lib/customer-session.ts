@@ -17,6 +17,12 @@ const MAX_AGE = 60 * 60 * 24 * 7; // 7 dias
 export type CustomerSessionPayload = {
   customerId: string;
   cpf: string; // só dígitos
+  /**
+   * Entrou com a senha inicial (6 primeiros dígitos do CPF). Enquanto não criar
+   * uma senha nova, a sessão não dá acesso a nada: quem sabe o CPF de alguém
+   * sabe essa senha.
+   */
+  mustChangePassword?: boolean;
 };
 
 export async function createCustomerSession(payload: CustomerSessionPayload): Promise<void> {
@@ -36,7 +42,7 @@ export async function createCustomerSession(payload: CustomerSessionPayload): Pr
   });
 }
 
-export async function getCustomerSession(): Promise<CustomerSessionPayload | null> {
+async function readCustomerSession(): Promise<CustomerSessionPayload | null> {
   try {
     const jar = await cookies();
     const token = jar.get(COOKIE)?.value;
@@ -46,10 +52,23 @@ export async function getCustomerSession(): Promise<CustomerSessionPayload | nul
     const cpf = String((payload as any).cpf || '').replace(/\D/g, '');
     const customerId = String((payload as any).customerId || '');
     if (cpf.length !== 11 || !customerId) return null;
-    return { customerId, cpf };
+    return { customerId, cpf, mustChangePassword: (payload as any).mustChangePassword === true };
   } catch {
     return null;
   }
+}
+
+/** Sessão do cliente que JÁ criou a própria senha. É a única que dá acesso a dados. */
+export async function getCustomerSession(): Promise<CustomerSessionPayload | null> {
+  const session = await readCustomerSession();
+  if (!session || session.mustChangePassword) return null;
+  return session;
+}
+
+/** Sessão de quem entrou com a senha inicial e ainda precisa trocá-la. */
+export async function getPendingPasswordSession(): Promise<CustomerSessionPayload | null> {
+  const session = await readCustomerSession();
+  return session?.mustChangePassword ? session : null;
 }
 
 export async function deleteCustomerSession(): Promise<void> {

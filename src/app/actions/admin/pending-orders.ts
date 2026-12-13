@@ -41,6 +41,13 @@ export async function getPendingOrdersAction() {
             }
         });
 
+        // Recusadas: apagadas depois do prazo da lixeira (é o que diz a Política de
+        // Privacidade). Antes só eram apagadas quando alguém abria a lixeira.
+        const retentionDays = await getTrashRetentionDays();
+        await db.temporaryOrder.deleteMany({
+            where: { deletedAt: { lt: new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000) } }
+        });
+
         const orders = await db.temporaryOrder.findMany({
             where: { deletedAt: null },
             orderBy: { createdAt: 'desc' }

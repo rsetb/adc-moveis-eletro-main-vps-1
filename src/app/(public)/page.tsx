@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { displayText } from '@/lib/display-text';
+import { isOfferActive, offerDiscount } from '@/lib/offer';
 import { getBannersAction } from '@/app/actions/banners';
 import { bannerHref, isBannerVisible } from '@/lib/banners';
 import type { StoreBanner } from '@/lib/types';
@@ -37,8 +38,9 @@ const normalize = (s: string) => {
   return n;
 };
 
-const isSale = (p: Product) => !!p.onSale && typeof p.originalPrice === 'number' && p.originalPrice > p.price;
-const discountOf = (p: Product) => (isSale(p) ? 1 - p.price / p.originalPrice! : 0);
+// Oferta só enquanto a promoção está em vigor (ver src/lib/offer.ts).
+const isSale = (p: Product) => isOfferActive(p);
+const discountOf = (p: Product) => offerDiscount(p);
 
 const plain = (s: string) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 

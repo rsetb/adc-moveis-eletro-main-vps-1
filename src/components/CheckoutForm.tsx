@@ -863,7 +863,7 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
               {isNewCustomer && (
                 <div className="p-3 bg-blue-500/10 text-blue-800 rounded-lg text-sm flex items-start gap-2">
                   <KeyRound className="h-5 w-5 mt-0.5 flex-shrink-0" />
-                  <p><strong>Atenção:</strong> Se este for seu primeiro pedido, a senha de acesso para a Área do Cliente será os <strong>6 primeiros dígitos do seu CPF</strong>.</p>
+                  <p><strong>Atenção:</strong> Se este for seu primeiro pedido, para entrar na Área do Cliente pela primeira vez use os <strong>6 primeiros dígitos do seu CPF</strong>. No primeiro acesso você vai criar uma senha nova.</p>
                 </div>
               )}
               <h4 className="text-lg font-semibold pt-4">Endereço de Entrega</h4>

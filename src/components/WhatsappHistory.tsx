@@ -201,6 +201,14 @@ export default function WhatsappHistory({ customerId, customerName }: Props) {
     );
   };
 
+  // Conversas são dados pessoais sensíveis no dia a dia (fotos, documentos):
+  // só quem atende o cliente vê; importar e apagar fica com admin e gerente.
+  // O servidor aplica a mesma regra (src/app/actions/admin/whatsapp.ts).
+  const role = user?.role;
+  const canManage = role === 'admin' || role === 'gerente';
+  const canView = canManage || role === 'vendedor' || role === 'vendedor_cobranca';
+  if (!canView) return null;
+
   // ---- Sessions list ----
   if (!activeSession) {
     return (
@@ -210,10 +218,12 @@ export default function WhatsappHistory({ customerId, customerName }: Props) {
             <MessageSquare className="h-5 w-5 text-[#25D366]" />
             Histórico WhatsApp
           </h3>
-          <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
-            <Upload className="h-4 w-4 mr-2" />
-            Importar conversa
-          </Button>
+          {canManage && (
+            <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
+              <Upload className="h-4 w-4 mr-2" />
+              Importar conversa
+            </Button>
+          )}
         </div>
 
         {loadingSessions ? (
@@ -229,8 +239,15 @@ export default function WhatsappHistory({ customerId, customerName }: Props) {
             {sessions.map(s => (
               <div
                 key={s.id}
-                className="flex items-center justify-between p-3 rounded-lg border hover:bg-muted/50 cursor-pointer transition-colors"
+                role="button"
+                tabIndex={0}
+                aria-label={`Abrir conversa ${s.title}`}
+                className="flex items-center justify-between p-3 rounded-lg border hover:bg-muted/50 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => openSession(s)}
+                onKeyDown={e => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSession(s); }
+                }}
               >
                 <div className="flex items-center gap-3">
                   <div className="h-9 w-9 rounded-full bg-[#25D366]/10 flex items-center justify-center flex-shrink-0">
@@ -244,11 +261,12 @@ export default function WhatsappHistory({ customerId, customerName }: Props) {
                     </p>
                   </div>
                 </div>
-                <AlertDialog>
+                {canManage && <AlertDialog>
                   <AlertDialogTrigger asChild>
                     <Button
                       size="icon"
                       variant="ghost"
+                      aria-label={`Excluir conversa ${s.title}`}
                       className="h-7 w-7 text-muted-foreground hover:text-destructive flex-shrink-0"
                       onClick={e => e.stopPropagation()}
                     >
@@ -267,7 +285,7 @@ export default function WhatsappHistory({ customerId, customerName }: Props) {
                       <AlertDialogAction onClick={() => handleDelete(s.id)}>Excluir</AlertDialogAction>
                     </AlertDialogFooter>
                   </AlertDialogContent>
-                </AlertDialog>
+                </AlertDialog>}
               </div>
             ))}
           </div>

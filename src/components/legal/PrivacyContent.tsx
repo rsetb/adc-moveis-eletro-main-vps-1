@@ -2,9 +2,14 @@
 
 import Link from 'next/link';
 import LegalPage, { CompanyBlock, ContactLine, useCompanyInfo } from './LegalPage';
+import { useSettings } from '@/context/SettingsContext';
 
 export default function PrivacyContent() {
   const c = useCompanyInfo();
+  const { settings } = useSettings();
+  // Mesmo prazo e mesmos limites usados para apagar a lixeira (pending-orders.ts).
+  const rawDays = Number(settings?.solicitationsTrashRetentionDays);
+  const trashDays = Number.isFinite(rawDays) && rawDays > 0 ? Math.min(Math.max(Math.trunc(rawDays), 1), 365) : 30;
   return (
     <LegalPage title="Política de Privacidade">
       <p>
@@ -35,6 +40,18 @@ export default function PrivacyContent() {
       <h3>Na Área do Cliente</h3>
       <ul>
         <li>CPF e senha. A senha é guardada de forma criptografada (hash) — nem a equipe da loja consegue lê-la.</li>
+        <li>No primeiro acesso, a senha inicial (números do CPF) precisa ser trocada por uma senha criada por você.</li>
+      </ul>
+      <h3>Quando você fala com a loja pelo WhatsApp</h3>
+      <ul>
+        <li>
+          A loja pode guardar no sistema a conversa de atendimento com você (mensagens e arquivos enviados, como fotos,
+          comprovantes e documentos), para registrar o que foi combinado sobre a compra, a entrega, trocas e o crediário.
+        </li>
+        <li>
+          Só a gerência e a equipe que atende você têm acesso. Você pode pedir uma cópia ou a exclusão da conversa pelos
+          canais de contato, salvo o que precisarmos guardar para cumprir a lei ou nos defender (veja os itens 5 e 6).
+        </li>
       </ul>
       <h3>Dados técnicos</h3>
       <ul>
@@ -62,6 +79,7 @@ export default function PrivacyContent() {
           <tr><td>Analisar, conceder e acompanhar o crediário</td><td>Proteção do crédito (inciso X) e execução de contrato (inciso V)</td></tr>
           <tr><td>Emitir documentos fiscais e cumprir obrigações legais e regulatórias</td><td>Cumprimento de obrigação legal (inciso II)</td></tr>
           <tr><td>Cobrança de parcelas em aberto</td><td>Execução de contrato (inciso V) e exercício regular de direitos (inciso VI)</td></tr>
+          <tr><td>Guardar conversas de atendimento pelo WhatsApp como registro do que foi combinado</td><td>Execução de contrato (inciso V) e exercício regular de direitos (inciso VI)</td></tr>
           <tr><td>Segurança do site, prevenção a fraudes e registros de acesso</td><td>Legítimo interesse (inciso IX) e obrigação legal (inciso II)</td></tr>
         </tbody>
       </table>
@@ -86,7 +104,9 @@ export default function PrivacyContent() {
 
       <h2>5. Por quanto tempo guardamos</h2>
       <ul>
-        <li><strong>Pedidos enviados e não confirmados pela loja:</strong> apagados automaticamente após 7 dias.</li>
+        <li><strong>Pedidos enviados pelo site e ainda não analisados pela loja:</strong> apagados automaticamente após 7 dias.</li>
+        <li><strong>Pedidos recusados pela loja:</strong> ficam numa lixeira por {trashDays} dias, para conferência, e depois são apagados.</li>
+        <li><strong>Conversas de atendimento pelo WhatsApp:</strong> pelo mesmo prazo do pedido ou do crediário a que se referem.</li>
         <li><strong>Pedidos e cadastro de clientes:</strong> enquanto houver relação com a loja e, depois, pelo prazo de 5 anos, para defesa em eventuais reclamações (Código de Defesa do Consumidor, art. 27) e obrigações fiscais.</li>
         <li><strong>Crediário:</strong> enquanto houver parcelas em aberto e pelos prazos legais de cobrança e prescrição.</li>
         <li><strong>Registros de acesso ao site:</strong> 6 meses (Marco Civil da Internet).</li>

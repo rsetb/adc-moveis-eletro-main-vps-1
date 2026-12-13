@@ -16,6 +16,7 @@ import { WhatsAppIcon } from '@/components/WhatsAppIcon';
 import { buildWhatsAppLink } from '@/lib/whatsapp-link';
 import { displayText, displayZoneName } from '@/lib/display-text';
 import { cn } from '@/lib/utils';
+import { isOfferActive } from '@/lib/offer';
 
 const formatCurrency = (value: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
@@ -85,9 +86,9 @@ export default function ProductDetailPage() {
   const isLowStock = !isOutOfStock && product.stock <= 3;
   const maxInstallments = product.maxInstallments ?? 1;
   const installmentValue = maxInstallments > 1 ? product.price / maxInstallments : 0;
-  const isOnSale = !!product.onSale && typeof product.originalPrice === 'number' && product.originalPrice > product.price;
+  const isOnSale = isOfferActive(product);
   const discountPct = isOnSale ? Math.round((1 - product.price / product.originalPrice!) * 100) : 0;
-  const showCountdown = product.onSale && product.promotionEndDate && new Date(product.promotionEndDate) > new Date();
+  const showCountdown = isOnSale && !!product.promotionEndDate;
   const code = product.code?.replace(/^ITEM-/i, '');
 
   const zonesWithFee = (settings.deliveryZones ?? []).filter(z => z.fee > 0);

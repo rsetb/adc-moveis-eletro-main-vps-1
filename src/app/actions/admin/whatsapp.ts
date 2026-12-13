@@ -2,16 +2,19 @@
 
 import { db } from '@/lib/db';
 import type { User } from '@/lib/types';
-import { getSession } from '@/lib/session';
+import { requireSession } from '@/lib/auth-guard';
 
-async function assertAuth() {
-  const session = await getSession();
-  if (!session) throw new Error('Sem permissão.');
-}
+/*
+ * Conversas de WhatsApp importadas (podem ter fotos e documentos do cliente).
+ * Ver: quem atende o cliente. Importar (src/app/api/whatsapp/import) e apagar:
+ * só admin e gerente. Antes qualquer perfil da equipe via e apagava.
+ */
+const CAN_VIEW = ['admin', 'gerente', 'vendedor', 'vendedor_cobranca'] as const;
+const CAN_MANAGE = ['admin', 'gerente'] as const;
 
 export async function getWhatsappSessionsAction(customerId: string) {
   try {
-    await assertAuth();
+    await requireSession([...CAN_VIEW]);
     const sessions = await (db as any).whatsappSession.findMany({
       where: { customerId },
       orderBy: { importedAt: 'desc' },
@@ -25,7 +28,7 @@ export async function getWhatsappSessionsAction(customerId: string) {
 
 export async function getWhatsappMessagesAction(sessionId: string) {
   try {
-    await assertAuth();
+    await requireSession([...CAN_VIEW]);
     const messages = await (db as any).whatsappMessage.findMany({
       where: { sessionId },
       orderBy: { timestamp: 'asc' },
@@ -36,9 +39,9 @@ export async function getWhatsappMessagesAction(sessionId: string) {
   }
 }
 
-export async function deleteWhatsappSessionAction(sessionId: string, user: User | null) {
+export async function deleteWhatsappSessionAction(sessionId: string, _user?: User | null) {
   try {
-    await assertAuth();
+    await requireSession([...CAN_MANAGE]);
     await (db as any).whatsappSession.delete({ where: { id: sessionId } });
     return { success: true };
   } catch (err: any) {

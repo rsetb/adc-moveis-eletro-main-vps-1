@@ -6,12 +6,15 @@ import React, { createContext, useContext, useState, useEffect, ReactNode, useMe
 import { useRouter } from 'next/navigation';
 import { useToast } from '@/hooks/use-toast';
 import type { CustomerInfo, Order } from '@/lib/types';
-import { verifyCustomerPasswordAction, getCustomerOrdersAction, customerLogoutAction } from '@/app/actions/customer';
+import { verifyCustomerPasswordAction, getCustomerOrdersAction, customerLogoutAction, changeInitialCustomerPasswordAction } from '@/app/actions/customer';
+
+export type LoginResult = 'ok' | 'failed' | 'mustChangePassword';
 
 interface CustomerAuthContextType {
   customer: CustomerInfo | null;
   customerOrders: Order[];
-  login: (cpf: string, pass: string) => Promise<boolean>;
+  login: (cpf: string, pass: string) => Promise<LoginResult>;
+  changeInitialPassword: (newPassword: string) => Promise<string | null>;
   logout: () => void;
   isLoading: boolean;
   isAuthenticated: boolean;
@@ -66,38 +69,54 @@ export const CustomerAuthProvider = ({ children }: { children: ReactNode }) => {
 
   }, [customer]);
 
-  const login = async (cpf: string, pass: string): Promise<boolean> => {
+  const enterAccount = async (data: CustomerInfo, welcome: string) => {
+    // Pre-fetch orders before navigating to avoid the timing race
+    let orders: Order[] = [];
+    try {
+      const ordersResult = await getCustomerOrdersAction();
+      if (ordersResult.success && ordersResult.data) orders = ordersResult.data;
+    } catch { /* non-blocking */ }
+
+    setCustomer(data);
+    setCustomerOrders(orders);
+    localStorage.setItem('customer', JSON.stringify(data));
+    router.push('/area-cliente/minha-conta');
+    toast({ title: welcome, description: `Bem-vindo(a), ${(data.name || '').split(' ')[0]}.` });
+  };
+
+  const login = async (cpf: string, pass: string): Promise<LoginResult> => {
     const normalizedCpf = cpf.replace(/\D/g, '');
 
     try {
       const result = await verifyCustomerPasswordAction(normalizedCpf, pass);
 
+      // Entrou com a senha inicial: precisa criar uma senha nova antes de ver os dados.
+      if (result.success && result.mustChangePassword) return 'mustChangePassword';
+
       if (!result.success || !result.data) {
         toast({ title: 'Falha no Login', description: result.error || 'Credenciais inválidas.', variant: 'destructive' });
-        return false;
+        return 'failed';
       }
 
-      // Pre-fetch orders before navigating to avoid the timing race
-      let orders: Order[] = [];
-      try {
-        const ordersResult = await getCustomerOrdersAction();
-        if (ordersResult.success && ordersResult.data) orders = ordersResult.data;
-      } catch { /* non-blocking */ }
-
-      setCustomer(result.data);
-      setCustomerOrders(orders);
-      localStorage.setItem('customer', JSON.stringify(result.data));
-      router.push('/area-cliente/minha-conta');
-      toast({
-        title: 'Login bem-sucedido!',
-        description: `Bem-vindo(a) de volta, ${(result.data.name || '').split(' ')[0]}.`,
-      });
-      return true;
+      await enterAccount(result.data, 'Login bem-sucedido!');
+      return 'ok';
 
     } catch (error) {
       console.error("Error during login:", error);
       toast({ title: 'Erro de Autenticação', description: 'Não foi possível verificar suas credenciais. Tente novamente.', variant: 'destructive' });
-      return false;
+      return 'failed';
+    }
+  };
+
+  /** Cria a senha nova depois de entrar com a senha inicial. Devolve o erro, se houver. */
+  const changeInitialPassword = async (newPassword: string): Promise<string | null> => {
+    try {
+      const result = await changeInitialCustomerPasswordAction(newPassword);
+      if (!result.success || !result.data) return result.error || 'Não foi possível salvar a senha.';
+      await enterAccount(result.data, 'Senha criada!');
+      return null;
+    } catch {
+      return 'Não foi possível salvar a senha agora. Tente novamente.';
     }
   };
 
@@ -112,6 +131,7 @@ export const CustomerAuthProvider = ({ children }: { children: ReactNode }) => {
     customer,
     customerOrders,
     login,
+    changeInitialPassword,
     logout,
     isLoading,
     isAuthenticated: !!customer,

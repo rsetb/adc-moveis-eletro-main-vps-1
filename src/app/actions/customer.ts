@@ -9,6 +9,7 @@ import {
     createCustomerSession,
     deleteCustomerSession,
     getCustomerSession,
+    getPendingPasswordSession,
     stripCustomerSecrets,
     stripOrderSecrets,
 } from '@/lib/customer-session';
@@ -23,7 +24,7 @@ import {
 
 const GENERIC_LOGIN_ERROR = 'CPF ou senha inválidos.';
 
-export async function verifyCustomerPasswordAction(cpf: string, password: string): Promise<{ success: boolean; data?: CustomerInfo; error?: string }> {
+export async function verifyCustomerPasswordAction(cpf: string, password: string): Promise<{ success: boolean; data?: CustomerInfo; error?: string; mustChangePassword?: boolean }> {
     try {
         const digits = String(cpf || '').replace(/\D/g, '');
         if (digits.length !== 11 || !password) return { success: false, error: GENERIC_LOGIN_ERROR };
@@ -74,11 +75,62 @@ export async function verifyCustomerPasswordAction(cpf: string, password: string
                 .catch(() => { /* tenta de novo no próximo login */ });
         }
 
+        // Entrou com a senha inicial (6 primeiros dígitos do CPF): quem sabe o CPF
+        // sabe essa senha. A sessão só libera a troca de senha, nenhum dado.
+        if (isInitialPassword(digits, password)) {
+            await createCustomerSession({ customerId: customer.id, cpf: digits, mustChangePassword: true });
+            return { success: true, mustChangePassword: true };
+        }
+
         await createCustomerSession({ customerId: customer.id, cpf: digits });
 
         return { success: true, data: stripCustomerSecrets(customer) as CustomerInfo };
     } catch {
         return { success: false, error: 'Não foi possível entrar agora. Tente novamente.' };
+    }
+}
+
+function isInitialPassword(cpfDigits: string, password: string) {
+    return String(password || '').trim() === cpfDigits.substring(0, 6);
+}
+
+/** Regras da senha nova do cliente. Devolve o erro, ou null se estiver ok. */
+function newPasswordError(cpfDigits: string, password: string): string | null {
+    const p = String(password || '');
+    if (p.length < 6) return 'A senha precisa ter pelo menos 6 caracteres.';
+    if (p.length > 100) return 'A senha pode ter no máximo 100 caracteres.';
+    const onlyDigits = p.replace(/\D/g, '');
+    if (onlyDigits.length === p.length && cpfDigits.includes(p)) {
+        return 'Não use números do seu CPF na senha.';
+    }
+    if (/^(.)\1+$/.test(p)) return 'Não use o mesmo caractere repetido.';
+    return null;
+}
+
+/**
+ * Troca obrigatória da senha inicial. Só funciona com a sessão criada ao entrar
+ * com a senha inicial; depois disso a sessão passa a dar acesso normal.
+ */
+export async function changeInitialCustomerPasswordAction(newPassword: string): Promise<{ success: boolean; data?: CustomerInfo; error?: string; unauthenticated?: boolean }> {
+    try {
+        const session = await getPendingPasswordSession();
+        if (!session) return { success: false, unauthenticated: true, error: 'Sessão expirada. Entre novamente.' };
+
+        const problem = newPasswordError(session.cpf, newPassword);
+        if (problem) return { success: false, error: problem };
+
+        const customer = await db.customer.findUnique({ where: { id: session.customerId } });
+        if (!customer) return { success: false, unauthenticated: true, error: 'Sessão expirada. Entre novamente.' };
+
+        await db.customer.update({
+            where: { id: customer.id },
+            data: { password: await bcrypt.hash(String(newPassword), 10) },
+        });
+        await createCustomerSession({ customerId: customer.id, cpf: session.cpf });
+
+        return { success: true, data: stripCustomerSecrets(customer as any) as CustomerInfo };
+    } catch {
+        return { success: false, error: 'Não foi possível salvar a senha agora. Tente novamente.' };
     }
 }
 

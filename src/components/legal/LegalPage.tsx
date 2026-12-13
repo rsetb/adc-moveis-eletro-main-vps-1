@@ -6,7 +6,7 @@ import { useSettings } from '@/context/SettingsContext';
 import { displayText } from '@/lib/display-text';
 import type { StoreSettings } from '@/lib/types';
 
-export const LEGAL_LAST_UPDATE = '01/12/2026';
+export const LEGAL_LAST_UPDATE = '13/12/2026';
 
 export const LEGAL_LINKS = [
   { href: '/politica-de-privacidade', label: 'Política de Privacidade' },

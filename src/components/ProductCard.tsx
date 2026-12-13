@@ -6,6 +6,7 @@ import { useCart } from '@/context/CartContext';
 import type { Product } from '@/lib/types';
 import { ShoppingCart } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { isOfferActive } from '@/lib/offer';
 
 interface ProductCardProps {
   product: Product;
@@ -32,7 +33,7 @@ export default function ProductCard({ product, variant = 'default', className }:
     : 'https://placehold.co/600x600.png';
 
   const maxInstallments = product.maxInstallments ?? 1;
-  const isOnSale = !!product.onSale && typeof product.originalPrice === 'number' && product.originalPrice > product.price;
+  const isOnSale = isOfferActive(product);
   const installmentValue = maxInstallments > 1 ? product.price / maxInstallments : 0;
   const discountPct = isOnSale ? Math.round((1 - product.price / product.originalPrice!) * 100) : 0;
 
