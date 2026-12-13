@@ -1,5 +1,6 @@
 'use server';
 
+import { db } from '@/lib/db';
 import type { CustomerInfo } from '@/lib/types';
 import { findCustomerByCpf } from '@/lib/customer-lookup';
 import { getCustomerSession } from '@/lib/customer-session';
@@ -52,12 +53,33 @@ export async function allocateNextCustomerCodeAction(): Promise<{ success: true;
     return { success: true, code };
 }
 
+async function findBlockedCustomer(customerData: any) {
+    const id = String(customerData?.id || '').trim();
+    const byId: any = id ? await db.customer.findUnique({ where: { id } }) : null;
+    if (byId) return byId.blocked ? byId : null;
+    const cpf = String(customerData?.cpf || '').replace(/\D/g, '');
+    if (cpf.length !== 11) return null;
+    const byCpf = await findCustomerByCpf(cpf);
+    const c: any = byCpf.success && byCpf.source === 'active' ? byCpf.data : null;
+    return c?.blocked ? c : null;
+}
+
 export async function createOrderAction(orderData: any, customerData: any) {
     try {
         // Pedido definitivo só pela equipe (o cliente cria pedido TEMPORÁRIO, revisado pela loja).
         // Antes esta ação era importada no checkout público e podia ser chamada direto,
         // com preços e cliente escolhidos pelo navegador.
         await requireStaff();
+
+        // Cliente bloqueado não recebe pedido novo. A tela de Criar Pedido já
+        // avisava, mas a regra só valia no navegador.
+        const blocked = await findBlockedCustomer(customerData);
+        if (blocked) {
+            return {
+                success: false,
+                error: `Cliente bloqueado${blocked.blockedReason ? ` (motivo: ${blocked.blockedReason})` : ''}. Desbloqueie o cadastro antes de criar o pedido.`,
+            };
+        }
     } catch (error: any) {
         return { success: false, error: error?.message || 'Permissão negada.' };
     }

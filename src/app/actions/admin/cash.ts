@@ -7,6 +7,7 @@ import { requireStaff } from '@/lib/auth-guard';
 
 export async function getActiveCashRegisterAction(): Promise<{ success: boolean; data?: CashRegister | null; error?: string }> {
     try {
+        await requireStaff();
         const register = await db.cashRegister.findFirst({
             where: { status: 'ABERTO' },
             orderBy: { openedAt: 'desc' },
@@ -20,6 +21,7 @@ export async function getActiveCashRegisterAction(): Promise<{ success: boolean;
 
 export async function getCashRegisterHistoryAction(limit = 30): Promise<{ success: boolean; data?: CashRegister[]; error?: string }> {
     try {
+        await requireStaff();
         const registers = await (db.cashRegister as any).findMany({
             orderBy: { openedAt: 'desc' },
             take: limit,

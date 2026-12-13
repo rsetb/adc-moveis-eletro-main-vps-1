@@ -119,6 +119,7 @@ export async function reverseCommissionPaymentAction(paymentId: string, _user?: 
 
 export async function getCommissionPaymentsAction() {
     try {
+        await requireStaff();
         const payments = await db.commissionPayment.findMany({ orderBy: { paymentDate: 'desc' } });
         return { success: true, data: payments as unknown as CommissionPayment[] };
     } catch (error: any) {
@@ -132,6 +133,7 @@ export async function getFinancialSummaryAction(
     filters: FinancialFilters,
 ): Promise<{ success: boolean; data?: FinancialReport; error?: string }> {
     try {
+        await requireStaff();
         const { start, end } = getDateRange(filters);
         const today = startOfDay(new Date());
         const activeStatuses = ['Processando', 'Enviado', 'Entregue'];

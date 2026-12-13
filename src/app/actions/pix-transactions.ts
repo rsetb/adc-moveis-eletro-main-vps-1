@@ -2,6 +2,7 @@
 
 import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
+import { requireStaff } from '@/lib/auth-guard';
 
 export async function getPixTransactionsAction(filters?: {
   status?: string;
@@ -10,6 +11,8 @@ export async function getPixTransactionsAction(filters?: {
   search?: string;
 }) {
   try {
+    // Nome e CPF de quem pagou: só para a equipe logada.
+    await requireStaff();
     const where: any = {};
 
     if (filters?.status && filters.status !== 'all') {
@@ -53,10 +56,12 @@ export async function getPixTransactionsAction(filters?: {
 export async function matchPixToOrderAction(
   transactionId: string,
   orderId: string,
-  userId: string,
-  userName: string,
+  _userId?: string,
+  _userName?: string,
 ) {
   try {
+    // Quem vinculou vem da sessão, não do navegador (_userId/_userName só por compatibilidade).
+    const session = await requireStaff();
     const order = await db.order.findUnique({ where: { id: orderId } });
     if (!order) return { success: false, error: 'Pedido não encontrado.' };
 
@@ -66,8 +71,8 @@ export async function matchPixToOrderAction(
         status: 'vinculado',
         orderId,
         orderRef: order.id,
-        matchedById: userId,
-        matchedByName: userName,
+        matchedById: session.userId,
+        matchedByName: session.name,
         matchedAt: new Date(),
       },
     });
@@ -81,6 +86,7 @@ export async function matchPixToOrderAction(
 
 export async function ignorePixTransactionAction(transactionId: string) {
   try {
+    await requireStaff();
     await db.pixTransaction.update({
       where: { id: transactionId },
       data: { status: 'ignorado' },
@@ -101,6 +107,7 @@ export async function createManualPixTransactionAction(data: {
   infoPagador?: string;
 }) {
   try {
+    await requireStaff();
     const exists = await db.pixTransaction.findUnique({
       where: { endToEndId: data.endToEndId },
     });

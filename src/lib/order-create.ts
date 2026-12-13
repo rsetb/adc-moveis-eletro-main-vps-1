@@ -136,7 +136,10 @@ async function resolveOrderCustomer(tx: any, customerData: any) {
         if (cpfToSave) {
             const raced = await tx.customer.findUnique({ where: { cpf: cpfToSave } });
             if (raced) {
-                return await tx.customer.update({ where: { id: raced.id }, data: fields });
+                // O cliente já existe: a senha inicial deste pedido não pode
+                // sobrescrever a senha dele.
+                const { password: _pw, ...safeFields } = fields;
+                return await tx.customer.update({ where: { id: raced.id }, data: safeFields });
             }
         }
         // Código tomado na corrida -> cria sem código (a tela de Clientes gera depois).

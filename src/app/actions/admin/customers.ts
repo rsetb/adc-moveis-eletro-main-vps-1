@@ -90,6 +90,8 @@ export async function addCustomerAction(customerData: CustomerInfo, _user?: User
 export async function getCustomersAction() {
     noStore();
     try {
+        // Cadastro inteiro (CPF, endereço, telefones): só para quem está logado.
+        await requireSession();
         const customers = await db.customer.findMany({
             take: 50000,
             orderBy: { name: 'asc' }
@@ -105,6 +107,7 @@ export type { CustomerSearchFilters };
 export async function searchCustomersAdvancedAction(filters: CustomerSearchFilters, tab: 'active' | 'blocked' | 'trash' | 'all', user: User | null) {
     noStore();
     try {
+        await requireSession();
         const q = String(filters?.q || '').trim();
         const qTokens = splitTokens(q, 8);
 
@@ -445,6 +448,7 @@ export async function deleteCustomerAction(id: string, _user?: User | null) {
 export async function getDeletedCustomersAction() {
     noStore();
     try {
+        await requireSession();
         const trash = await db.customerTrash.findMany({
             orderBy: { deletedAt: 'desc' }
         });

@@ -30,6 +30,7 @@ export async function saveStockAuditAction(audit: StockAudit, _user?: User | nul
 
 export async function getStockAuditsAction() {
     try {
+        await requireStaff();
         const audits = await db.stockAudit.findMany({
             orderBy: { createdAt: 'desc' },
             take: 24 // Last 2 years
@@ -89,6 +90,7 @@ export async function deleteAvariaAction(id: string, _user?: User | null) {
 
 export async function getAvariasAction() {
     try {
+        await requireStaff();
         const avarias = await db.avaria.findMany({
             orderBy: { createdAt: 'desc' }
         });

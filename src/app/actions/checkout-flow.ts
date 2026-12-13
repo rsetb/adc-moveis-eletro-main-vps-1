@@ -2,13 +2,14 @@
 
 import { db } from '@/lib/db';
 import { createOrderRecord } from '@/lib/order-create';
-import { requireStaff } from '@/lib/auth-guard';
+import { requireSession, requireStaff } from '@/lib/auth-guard';
 import type { User } from '@/lib/types';
 import { logActionAction } from '@/app/actions/audit';
 import { notifyChange } from '@/lib/change-notifier';
 import { revalidatePath } from 'next/cache';
 import bcrypt from 'bcryptjs';
 import { addMonths } from 'date-fns';
+import { randomInt } from 'node:crypto';
 import { findCustomerByCpf } from '@/lib/customer-lookup';
 
 /*
@@ -120,6 +121,11 @@ async function priceOrderFromCatalog(rawItems: unknown, paymentMethod: string) {
     };
 }
 
+function newOnlineOrderId() {
+    // Mesmo formato que o checkout usava (PED- + 9 dígitos), com mais aleatoriedade.
+    return `PED-${Date.now().toString().slice(-6)}${randomInt(100, 1000)}`;
+}
+
 async function sanitizePublicOrder(payload: { orderData: any; customerData: any }) {
     const customer = pickCustomer(payload?.customerData);
     if (!customer.cpf || customer.cpf.length !== 11) throw new Error('CPF inválido.');
@@ -155,7 +161,9 @@ async function sanitizePublicOrder(payload: { orderData: any; customerData: any 
     const { password: _pw, ...snapshot } = customerData;
 
     const orderData = {
-        id: String(raw.id || '').slice(0, 40),
+        // Código gerado aqui: vindo do navegador podia chegar vazio ou repetido,
+        // e a confirmação falhava sempre (a solicitação ficava presa na fila).
+        id: newOnlineOrderId(),
         date: new Date().toISOString(),
         customer: snapshot,
         items,
@@ -180,14 +188,6 @@ async function sanitizePublicOrder(payload: { orderData: any; customerData: any 
     };
 
     return { orderData, customerData };
-}
-
-function assertRejectPermission(user: User | null) {
-    if (!user) throw new Error('Permissão negada: usuário não autenticado.');
-    const allowed = ['admin', 'gerente', 'vendedor', 'vendedor_externo'];
-    if (!allowed.includes(user.role)) {
-        throw new Error('Permissão negada.');
-    }
 }
 
 export async function createTemporaryOrderAction(payload: { orderData: any; customerData: any }) {
@@ -218,6 +218,7 @@ export async function createTemporaryOrderAction(payload: { orderData: any; cust
             success: true,
             id: tempOrder.id,
             order: {
+                id: o.id,
                 items: o.items,
                 total: o.total,
                 subtotal: o.subtotal,
@@ -286,9 +287,16 @@ export async function confirmTemporaryOrderAction(tempId: string) {
     }
 }
 
-export async function cancelTemporaryOrderAction(tempId: string, reason: string, user: User | null) {
+/**
+ * Quem rejeita vem da sessão (cookie assinado). Antes valia o `user` enviado pelo
+ * navegador, e esta ação é importada no checkout público: bastava mandar
+ * { role: 'admin' } para rejeitar e assinar com qualquer nome.
+ * `_user` fica só por compatibilidade com quem já chama assim.
+ */
+export async function cancelTemporaryOrderAction(tempId: string, reason: string, _user?: User | null) {
     try {
-        assertRejectPermission(user);
+        const session = await requireSession(['admin', 'gerente', 'vendedor', 'vendedor_externo']);
+        const user = { id: session.userId, name: session.name, role: session.role, username: session.username } as User;
         const cleanedReason = String(reason || '').trim();
         if (cleanedReason.length < 3) throw new Error('Informe um motivo (mínimo 3 caracteres).');
 
@@ -301,9 +309,9 @@ export async function cancelTemporaryOrderAction(tempId: string, reason: string,
             data: {
                 deletedAt: new Date(),
                 rejectedAt: new Date(),
-                rejectedById: user!.id,
-                rejectedByName: user!.name,
-                rejectedByRole: user!.role,
+                rejectedById: user.id,
+                rejectedByName: user.name,
+                rejectedByRole: user.role,
                 rejectReason: cleanedReason,
             }
         });
