@@ -16,7 +16,14 @@ export default function Footer() {
 
   const year = new Date().getFullYear();
   const waLink = buildWhatsAppLink(settings.storePhone);
-  const fullAddress = [settings.storeAddress, settings.storeCity].filter(Boolean).map(s => displayText(s)).join(', ');
+  // Endereço + cidade, sem repetir a cidade quando ela já está no endereço
+  // (ex.: os dois campos preenchidos com "Sapiranga Fortaleza-CE").
+  const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const address = displayText(settings.storeAddress || '').trim();
+  const city = displayText(settings.storeCity || '').trim();
+  const fullAddress = [address, city && !norm(address).includes(norm(city)) ? city : '']
+    .filter(Boolean)
+    .join(', ');
   const mapsLink = fullAddress
     ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fullAddress)}`
     : null;
