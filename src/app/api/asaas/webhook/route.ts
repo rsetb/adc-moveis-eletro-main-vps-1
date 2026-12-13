@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
+import { timingSafeEqual } from 'node:crypto';
 import type { AsaasSettings } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -55,7 +56,10 @@ export async function POST(request: Request) {
     }
 
     const providedToken = (request.headers.get('asaas-access-token') || '').trim();
-    if (!expectedToken || !providedToken || providedToken !== expectedToken) {
+    // Comparação em tempo constante (como no webhook do Itaú).
+    const expectedBuf = Buffer.from(expectedToken);
+    const providedBuf = Buffer.from(providedToken);
+    if (!expectedToken || !providedToken || expectedBuf.length !== providedBuf.length || !timingSafeEqual(expectedBuf, providedBuf)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
@@ -130,7 +134,7 @@ export async function POST(request: Request) {
 
     const orderData = await db.order.findUnique({
       where: { id: orderId },
-      select: { asaas: true },
+      select: { asaas: true, total: true },
     });
 
     if (!orderData) {
@@ -141,13 +145,22 @@ export async function POST(request: Request) {
     const nowIso = new Date().toISOString();
     const existingAsaas = (orderData.asaas || {}) as any;
 
+    // Só conta como pago se o valor pago cobre o total do pedido: as telas tratam
+    // `paidAt` como "pedido inteiro pago". Pagamento menor fica registrado no
+    // status, mas não marca o pedido como pago.
+    const paidValue = Number(payment.value ?? 0);
+    const coversTotal = paidValue + 0.01 >= Number(orderData.total || 0);
+    if (isPaidStatus(status) && !coversTotal) {
+      console.warn(`[Asaas webhook] Pagamento ${paymentId} de R$ ${paidValue} não cobre o total do pedido ${orderId}.`);
+    }
+
     const patchAsaas = {
       ...existingAsaas,
       paymentId,
       status,
       lastEvent: event,
       updatedAt: nowIso,
-      paidAt: isPaidStatus(status) ? (payment.paymentDate || payment.confirmedDate || nowIso) : (existingAsaas.paidAt || null),
+      paidAt: isPaidStatus(status) && coversTotal ? (payment.paymentDate || payment.confirmedDate || nowIso) : (existingAsaas.paidAt || null),
     };
 
     await db.order.update({

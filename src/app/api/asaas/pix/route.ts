@@ -134,8 +134,13 @@ export async function POST(request: Request) {
   if (!(await canViewOrder(orderCustomer?.cpf))) {
     return NextResponse.json({ error: 'Acesso negado.' }, { status: 403 });
   }
-  if (Number(amount) > Number((orderRecord as any).total || 0) + 0.01) {
-    return NextResponse.json({ error: 'Valor maior que o total do pedido.' }, { status: 400 });
+  // O valor cobrado é SEMPRE o total do pedido. Antes valia o `amount` enviado
+  // pelo navegador (até o total): dava para gerar um Pix de R$ 0,01, pagar, e o
+  // pedido aparecia como pago. `amount` continua aceito só por compatibilidade.
+  void amount;
+  const orderTotal = Math.round(Number((orderRecord as any).total || 0) * 100) / 100;
+  if (!(orderTotal > 0)) {
+    return NextResponse.json({ error: 'Pedido sem valor a cobrar.' }, { status: 400 });
   }
   const cpfCnpjDigits = onlyDigits(customer.cpfCnpj);
   if (cpfCnpjDigits.length !== 11 && cpfCnpjDigits.length !== 14) {
@@ -176,7 +181,18 @@ export async function POST(request: Request) {
       select: { asaas: true },
     });
     const existingAsaas = (existingOrder?.asaas || null) as any;
-    if (existingAsaas?.pix?.payload) {
+    // Reaproveita o Pix já gerado só se ele foi feito com o total atual do pedido
+    // (Pix antigos podem ter sido gerados com valor menor vindo do navegador).
+    let cachedAmount = Number(existingAsaas?.amount);
+    if (existingAsaas?.pix?.payload && !Number.isFinite(cachedAmount) && existingAsaas?.paymentId) {
+      // Pix gerado antes desta correção não guardou o valor: consulta no Asaas.
+      const current = await asaasFetch(baseUrl, `/payments/${encodeURIComponent(existingAsaas.paymentId)}`, {
+        method: 'GET',
+        headers: asaasHeaders(token),
+      });
+      if (current.ok) cachedAmount = Number(current.json?.value);
+    }
+    if (existingAsaas?.pix?.payload && (existingAsaas?.paidAt || Math.abs(cachedAmount - orderTotal) < 0.01)) {
       return NextResponse.json({
         orderId,
         asaasCustomerId: existingAsaas.customerId || null,
@@ -195,7 +211,7 @@ export async function POST(request: Request) {
       body: JSON.stringify({
         customer: asaasCustomerId,
         billingType: 'PIX',
-        value: Number(amount),
+        value: orderTotal,
         dueDate: toDueDate(dueDate),
         description: `Pedido ${orderId}`,
         externalReference: orderId,
@@ -240,6 +256,7 @@ export async function POST(request: Request) {
         asaas: {
           customerId: asaasCustomerId,
           paymentId: payment.id,
+          amount: orderTotal,
           status: payment.status || null,
           pix: {
             payload,

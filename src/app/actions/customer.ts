@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import bcrypt from 'bcryptjs';
 import type { CustomerInfo, Order } from '@/lib/types';
 import { findCustomerByCpf } from '@/lib/customer-lookup';
+import { clearFailures, lockedMessage, lockedMinutes, registerFailure } from '@/lib/login-throttle';
 import {
     createCustomerSession,
     deleteCustomerSession,
@@ -27,10 +28,18 @@ export async function verifyCustomerPasswordAction(cpf: string, password: string
         const digits = String(cpf || '').replace(/\D/g, '');
         if (digits.length !== 11 || !password) return { success: false, error: GENERIC_LOGIN_ERROR };
 
+        // Limite de tentativas por CPF: sem ele dava para testar senhas à vontade.
+        const throttleKey = `customer:${digits}`;
+        const minutes = lockedMinutes(throttleKey);
+        if (minutes > 0) return { success: false, error: lockedMessage(minutes) };
+
         const result = await findCustomerByCpf(digits);
         if (!result.success) return { success: false, error: 'Não foi possível entrar agora. Tente novamente.' };
         // Mesma mensagem para "CPF não existe" e "senha errada": não revela quem é cliente da loja.
-        if (!result.data || result.source === 'trash') return { success: false, error: GENERIC_LOGIN_ERROR };
+        if (!result.data || result.source === 'trash') {
+            registerFailure(throttleKey);
+            return { success: false, error: GENERIC_LOGIN_ERROR };
+        }
 
         const customer = result.data as unknown as CustomerInfo & { id: string };
 
@@ -53,7 +62,11 @@ export async function verifyCustomerPasswordAction(cpf: string, password: string
             isValid = true;
         }
 
-        if (!isValid) return { success: false, error: GENERIC_LOGIN_ERROR };
+        if (!isValid) {
+            registerFailure(throttleKey);
+            return { success: false, error: GENERIC_LOGIN_ERROR };
+        }
+        clearFailures(throttleKey);
 
         if (!isBcrypt) {
             bcrypt.hash(password, 10)
