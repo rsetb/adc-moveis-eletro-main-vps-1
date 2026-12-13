@@ -11,6 +11,7 @@ import bcrypt from 'bcryptjs';
 import { addMonths } from 'date-fns';
 import { randomInt } from 'node:crypto';
 import { findCustomerByCpf } from '@/lib/customer-lookup';
+import { computeCommission } from '@/lib/commission';
 
 /*
  * Entrada PÚBLICA do checkout. Tudo que vem do navegador é tratado como não confiável:
@@ -37,21 +38,6 @@ class CustomerBlockedError extends Error {
         super(BLOCKED_MESSAGE);
         this.name = 'CustomerBlockedError';
     }
-}
-
-async function computeCommission(items: any[], sellerId?: string) {
-    if (!sellerId) return 0;
-    const ids = items.map(i => String(i.id)).filter(id => !id.startsWith('CUSTOM-'));
-    const products = await db.product.findMany({ where: { id: { in: ids } } });
-    return items.reduce((sum, item) => {
-        const product: any = products.find((p: any) => p.id === item.id);
-        const hasValue = product && typeof product.commissionValue === 'number' && !Number.isNaN(product.commissionValue);
-        const type = hasValue ? (product.commissionType || 'percentage') : 'percentage';
-        const value = hasValue ? product.commissionValue : 5;
-        const qty = Number(item.quantity) || 0;
-        if (type === 'fixed') return sum + value * qty;
-        return sum + (Number(item.price) || 0) * qty * (value / 100);
-    }, 0);
 }
 
 /**
@@ -242,7 +228,7 @@ export async function confirmTemporaryOrderAction(tempId: string) {
     const canConfirm = ['admin', 'gerente', 'vendedor', 'vendedor_externo'].includes(session.role);
     if (!canConfirm) return { success: false, error: 'Permissão negada.' };
     try {
-        await requireStaff();
+        const staff = await requireStaff();
 
         const found = await db.temporaryOrder.findUnique({ where: { id: tempId } });
         if (!found) throw new Error('Pedido expirado ou não encontrado.');
@@ -270,7 +256,10 @@ export async function confirmTemporaryOrderAction(tempId: string) {
         // A solicitação só é apagada junto com a criação do pedido, na mesma transação:
         // se der erro (ex.: estoque insuficiente) ela continua na fila, e dois cliques
         // simultâneos em "Confirmar" não geram pedido duplicado.
-        const result = await createOrderRecord(orderData, customerData, { claimTemporaryOrderId: tempId });
+        const result = await createOrderRecord(orderData, customerData, {
+            claimTemporaryOrderId: tempId,
+            actor: { id: staff.userId, name: staff.name },
+        });
 
         if (result.success) {
             revalidatePath('/admin/pedidos');

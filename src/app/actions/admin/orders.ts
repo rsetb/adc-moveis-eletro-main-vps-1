@@ -5,61 +5,56 @@ import { Prisma } from '@prisma/client';
 import { normalizeOrderSearch } from '@/lib/order-search';
 import { matchCode, matchCpf, matchName, matchPhoneTail } from '@/lib/customer-match';
 import { db } from '@/lib/db';
-import type { Order, User } from '@/lib/types';
+import type { Order, User, UserRole } from '@/lib/types';
 import { revalidatePath, unstable_noStore as noStore } from 'next/cache';
 import { computeStockDeltas, getBillingPriority } from '@/lib/utils';
 import { notifyChange } from '@/lib/change-notifier';
 import { getSession } from '@/lib/session';
 import { requireSession, requireStaff, requireAdmin } from '@/lib/auth-guard';
+import { deductStock, restoreStock } from '@/lib/stock';
 
-// Helper to adjust stock in a transaction
+// Helper to adjust stock in a transaction (desconto atômico + histórico: ver lib/stock.ts)
 async function adjustStock(
     tx: any,
     items: any[],
     type: 'deduct' | 'restore',
     context?: { orderId?: string; user?: User | null }
 ) {
+    const ctx = { orderId: context?.orderId, actor: context?.user, missing: 'skip' as const };
     for (const item of items) {
-        if (!item.id || item.id.startsWith('CUSTOM-')) continue;
-
-        const quantity = Number(item.quantity || 0);
-        if (!Number.isFinite(quantity) || quantity <= 0) continue;
-
-        const product = await tx.product.findUnique({ where: { id: item.id } });
-
-        if (!product) {
-            console.warn(`[adjustStock] Product ${item.id} not found, skipping stock adjustment.`);
-            continue;
-        }
-
-        const currentStock = Number(product.stock || 0);
-        if (type === 'deduct' && currentStock < quantity) {
-            throw new Error(`Estoque insuficiente para o produto ${item.id}. Atual: ${currentStock}, necessário: ${quantity}`);
-        }
-
-        const data = type === 'deduct'
-            ? { stock: { decrement: quantity } }
-            : { stock: { increment: quantity } };
-
-        await tx.product.update({ where: { id: item.id }, data });
-
-        await tx.stockMovement.create({
-            data: {
-                productId: item.id,
-                productName: product.name,
-                type: type === 'deduct' ? 'VENDA' : 'AJUSTE',
-                quantity,
-                reason: type === 'deduct'
-                    ? `Venda - Pedido ${context?.orderId ?? ''}`
-                    : `Estorno - Pedido ${context?.orderId ?? ''}`,
-                referenceId: context?.orderId ?? null,
-                createdById: context?.user?.id ?? null,
-                createdByName: context?.user?.name ?? null,
-            },
-        });
-
-        console.log(`[adjustStock] Stock for ${item.id} ${type}: ${currentStock} -> ${type === 'deduct' ? currentStock - quantity : currentStock + quantity}`);
+        if (type === 'deduct') await deductStock(tx, item?.id, item?.quantity, ctx);
+        else await restoreStock(tx, item?.id, item?.quantity, ctx);
     }
+}
+
+// Mesmas regras da tela (OrderEditDialog), agora valendo no servidor.
+const MANAGEMENT_ROLES: UserRole[] = ['admin', 'gerente'];
+const INSTALLMENT_EDIT_ROLES: UserRole[] = ['admin', 'gerente', 'vendedor', 'vendedor_externo', 'vendedor_cobranca'];
+const RECEIVE_PAYMENT_ROLES: UserRole[] = ['admin', 'gerente', 'vendedor', 'vendedor_cobranca'];
+const REVERSE_PAYMENT_ROLES: UserRole[] = ['admin', 'gerente', 'vendedor', 'vendedor_externo'];
+
+/**
+ * O vendedor de cobrança só enxerga os pedidos dele (ver orderVisibility); a
+ * mesma regra vale para alterar, senão bastava saber o código de outro pedido.
+ */
+function assertOrderAccess(session: { role: string; userId: string }, order: { sellerId?: string | null; createdById?: string | null }) {
+    if (session.role !== 'vendedor_cobranca') return;
+    if (order.sellerId === session.userId || order.createdById === session.userId) return;
+    throw new Error('Permissão negada: este pedido não está na sua carteira.');
+}
+
+/** Campos do pedido que só admin e gerente podem alterar direto. */
+const MANAGEMENT_ONLY_FIELDS = [
+    'commission', 'commissionDate', 'commissionPaid', 'isCommissionManual',
+    'asaas', 'source', 'createdById', 'createdByName', 'createdByRole', 'createdIp',
+];
+
+const toCents = (v: number) => Math.round(v * 100);
+
+function parseMoney(value: unknown): number | null {
+    const n = typeof value === 'number' ? value : Number(value);
+    if (!Number.isFinite(n)) return null;
+    return toCents(n) / 100;
 }
 
 // Imported historical rows can contain a JSON string instead of a JSON object.
@@ -415,11 +410,11 @@ export async function updateOrderStatusAction(orderId: string, status: Order['st
 
             const updateData: any = { status: newStatus };
 
-            if (newStatus === 'Entregue') {
-                // Generates 5% commission automatically
-                const commissionValue = (order.total || 0) * 0.05;
-                updateData.commission = commissionValue;
-                updateData.isCommissionManual = false;
+            // Regra da loja (a tela mostra "Comissão (5%)"): ao entregar, 5% do total.
+            // Comissão já PAGA nunca muda (antes era sobrescrita e o relatório de
+            // comissões deixava de bater com o que foi pago), nem a definida à mão.
+            if (newStatus === 'Entregue' && !order.commissionPaid && !order.isCommissionManual) {
+                updateData.commission = toCents((order.total || 0) * 0.05) / 100;
             }
 
             console.log('[updateOrderStatusAction] Before update status:', currentStatus, '->', newStatus);
@@ -490,9 +485,37 @@ function mapPaymentMethod(method: string): string {
 }
 
 // Installment Payments
-export async function recordInstallmentPaymentAction(orderId: string, installmentNumber: number, payment: any, _user?: User | null) {
+/**
+ * Só os campos esperados do pagamento, validados. Antes o objeto do navegador
+ * era gravado como veio: valor negativo ou texto entrava no caixa, e o
+ * "Recebido por" nunca era gravado (sumia ao recarregar a página).
+ */
+function sanitizePayment(raw: any, receivedBy: string) {
+    const amount = parseMoney(raw?.amount);
+    if (amount === null || amount <= 0) throw new Error('Valor do pagamento inválido.');
+    if (amount > 10_000_000) throw new Error('Valor do pagamento fora do limite.');
+
+    const parsedDate = new Date(raw?.date);
+    const date = Number.isNaN(parsedDate.getTime()) ? new Date().toISOString() : parsedDate.toISOString();
+    // A tela manda 'Cartão Crédito' etc.; o caixa classifica pelo texto (mapPaymentMethod).
+    const method = typeof raw?.method === 'string' && raw.method.trim() !== '' ? raw.method.trim().slice(0, 40) : 'Dinheiro';
+    const change = parseMoney(raw?.change);
+    const id = typeof raw?.id === 'string' && raw.id.trim() !== '' ? raw.id.trim().slice(0, 100) : `PAY-${Date.now()}`;
+
+    return {
+        id,
+        amount,
+        date,
+        method,
+        ...(change !== null && change > 0 ? { change } : {}),
+        receivedBy,
+    };
+}
+
+export async function recordInstallmentPaymentAction(orderId: string, installmentNumber: number, rawPayment: any, _user?: User | null) {
     try {
-        const session = await requireStaff();
+        const session = await requireSession(RECEIVE_PAYMENT_ROLES);
+        const payment = sanitizePayment(rawPayment, session.name);
 
         // Concurrency note: two payments hitting the same order at nearly the same
         // moment (e.g. two clicks, or two staff members) used to race — both would
@@ -512,9 +535,14 @@ export async function recordInstallmentPaymentAction(orderId: string, installmen
 
                 const result = await db.$transaction(async (tx: any) => {
                     const order = await tx.order.findUnique({ where: { id: orderId } });
-                    if (!order) throw new Error('Order not found');
+                    if (!order) throw new Error('Pedido não encontrado.');
+                    assertOrderAccess(session, order);
 
                     const installments = (order.installmentDetails as any) || [];
+                    // Antes, com uma parcela inexistente o dinheiro entrava no caixa sem baixar nada.
+                    if (!installments.some((inst: any) => inst.installmentNumber === installmentNumber)) {
+                        throw new Error(`Parcela ${installmentNumber} não encontrada neste pedido.`);
+                    }
 
                     let isDuplicatePayment = false;
 
@@ -531,8 +559,8 @@ export async function recordInstallmentPaymentAction(orderId: string, installmen
                                 return inst;
                             }
 
-                            const currentPaid = inst.paidAmount || 0;
-                            const newPaid = currentPaid + payment.amount;
+                            const currentPaid = Number(inst.paidAmount) || 0;
+                            const newPaid = (toCents(currentPaid) + toCents(payment.amount)) / 100;
                             const newStatus = newPaid >= (inst.amount - 0.01) ? 'Pago' : 'Parcial';
 
                             return {
@@ -549,10 +577,10 @@ export async function recordInstallmentPaymentAction(orderId: string, installmen
                         return { skipped: true };
                     }
 
-                    // Check if all installments will be paid after this update (quitação)
-                    const isQuitacao = updatedInstallments.every((inst: any) =>
-                        inst.status === 'Pago' || (inst.installmentNumber === installmentNumber && (inst.paidAmount + payment.amount) >= (inst.amount - 0.01))
-                    );
+                    // Quitação = todas as parcelas pagas DEPOIS deste pagamento. `updatedInstallments`
+                    // já inclui o valor; antes ele era somado de novo e um pagamento parcial da
+                    // última parcela aparecia no caixa como QUITACAO.
+                    const isQuitacao = updatedInstallments.every((inst: any) => inst.status === 'Pago');
 
                     const cashMovementType = isQuitacao ? 'QUITACAO' : 'RECEBIMENTO';
                     const pmMethod = mapPaymentMethod(payment.method ?? '');
@@ -616,20 +644,28 @@ const UPDATABLE_ORDER_FIELDS = [
 // Update Order Details (General) - Only sends valid, updatable fields to Prisma
 export async function updateOrderDetailsAction(orderId: string, data: Record<string, any>, _user?: User | null) {
     try {
-        const session = await requireSession();
+        const session = await requireStaff();
+        const attemptedFields = Object.keys(data || {}).filter(f => (data as any)[f] !== undefined);
+        const deny = (fields: string[]) => {
+            const illegal = attemptedFields.filter(f => fields.includes(f));
+            if (illegal.length > 0) {
+                throw new Error(`Permissão negada: Perfil '${session.role}' não pode alterar: ${illegal.join(', ')}`);
+            }
+        };
+
         if (session.role === 'vendedor_cobranca' || session.role === 'vendedor_externo') {
             // Block sensitive fields for Vendedor Cobrança / Externo
-            const restrictedFields = ['discount', 'downPayment', 'installments', 'installmentDetails', 'installmentValue', 'total', 'subtotal', 'items', 'status', 'paymentMethod', 'date', 'createdAt', 'firstDueDate'];
-            const attemptedFields = Object.keys(data);
-
-            const hasRestricted = attemptedFields.some(field => restrictedFields.includes(field));
-
-            if (hasRestricted) {
-                const illegalFields = attemptedFields.filter(f => restrictedFields.includes(f));
-                if (illegalFields.length > 0) {
-                    throw new Error(`Permissão negada: Perfil '${session.role}' não pode alterar: ${illegalFields.join(', ')}`);
-                }
-            }
+            deny(['discount', 'downPayment', 'installments', 'installmentDetails', 'installmentValue', 'total', 'subtotal', 'items', 'status', 'paymentMethod', 'date', 'createdAt', 'firstDueDate']);
+        }
+        if (session.role === 'vendedor_cobranca') {
+            // A tela não deixa a cobrança trocar o vendedor nem mexer na taxa de entrega.
+            deny(['sellerId', 'sellerName', 'deliveryFee']);
+        }
+        if (!MANAGEMENT_ROLES.includes(session.role)) {
+            // Comissão (valor, "paga", manual), cobrança Asaas, cliente e autoria do
+            // pedido: só admin e gerente. Antes um vendedor podia aumentar a própria
+            // comissão ou marcar o pedido como pago no Pix chamando a ação direto.
+            deny([...MANAGEMENT_ONLY_FIELDS, 'customer']);
         }
 
         // Build update payload with ONLY valid DB fields
@@ -657,6 +693,7 @@ export async function updateOrderDetailsAction(orderId: string, data: Record<str
         const updated = await db.$transaction(async (tx) => {
             const existing = await tx.order.findUnique({ where: { id: orderId } });
             if (!existing) throw new Error('Pedido não encontrado.');
+            assertOrderAccess(session, existing);
 
             const currentStatus = existing.status as any;
             const nextStatus = (updateData.status ?? currentStatus) as any;
@@ -680,31 +717,14 @@ export async function updateOrderDetailsAction(orderId: string, data: Record<str
                 await adjustStock(tx, nextItems, 'deduct', { orderId, user: userContext });
             } else if (wasActive && isNowActive && updateData.items !== undefined) {
                 const deltas = computeStockDeltas(previousItems, nextItems);
+                // Desconto atômico e registro no histórico (antes a diferença não aparecia
+                // no histórico de estoque e dois pedidos simultâneos deixavam o estoque negativo).
+                const ctx = { orderId, actor: userContext, missing: 'skip' as const };
                 for (const d of deltas) {
                     const delta = Number(d.delta);
                     if (!Number.isFinite(delta) || delta === 0) continue;
-
-                    const product = await tx.product.findUnique({ where: { id: d.productId } });
-                    if (!product) {
-                        console.warn(`[updateOrderDetailsAction] Product ${d.productId} not found, skipping stock delta.`);
-                        continue;
-                    }
-
-                    const currentStock = Number(product.stock || 0);
-                    if (delta > 0) {
-                        if (currentStock < delta) {
-                            throw new Error(`Estoque insuficiente para o produto ${d.productId}. Atual: ${currentStock}, necessário: ${delta}`);
-                        }
-                        await tx.product.update({
-                            where: { id: d.productId },
-                            data: { stock: { decrement: delta } }
-                        });
-                    } else {
-                        await tx.product.update({
-                            where: { id: d.productId },
-                            data: { stock: { increment: Math.abs(delta) } }
-                        });
-                    }
+                    if (delta > 0) await deductStock(tx, d.productId, delta, ctx);
+                    else await restoreStock(tx, d.productId, Math.abs(delta), ctx);
                 }
             }
 
@@ -731,22 +751,30 @@ export async function updateOrderDetailsAction(orderId: string, data: Record<str
 // Update Installment Due Date
 export async function updateInstallmentDueDateAction(orderId: string, installmentNumber: number, newDate: string, _user?: User | null) {
     try {
-        await requireStaff();
-        const order = await db.order.findUnique({ where: { id: orderId } });
-        if (!order) throw new Error('Order not found');
+        const session = await requireSession(INSTALLMENT_EDIT_ROLES);
+        const parsed = new Date(newDate);
+        if (typeof newDate !== 'string' || Number.isNaN(parsed.getTime())) throw new Error('Data de vencimento inválida.');
 
-        const installments = (order.installmentDetails as any[]) || [];
-        const updatedInstallments = installments.map((inst: any) => {
-            if (inst.installmentNumber === installmentNumber) {
-                return { ...inst, dueDate: newDate };
+        // Leitura e gravação na mesma transação serializável: um pagamento registrado
+        // ao mesmo tempo não é mais apagado por esta gravação (ela regrava a lista toda).
+        await db.$transaction(async (tx: any) => {
+            const order = await tx.order.findUnique({ where: { id: orderId } });
+            if (!order) throw new Error('Pedido não encontrado.');
+            assertOrderAccess(session, order);
+
+            const installments = (order.installmentDetails as any[]) || [];
+            if (!installments.some((inst: any) => inst.installmentNumber === installmentNumber)) {
+                throw new Error(`Parcela ${installmentNumber} não encontrada neste pedido.`);
             }
-            return inst;
-        });
+            const updatedInstallments = installments.map((inst: any) =>
+                inst.installmentNumber === installmentNumber ? { ...inst, dueDate: newDate } : inst
+            );
 
-        await db.order.update({
-            where: { id: orderId },
-            data: { installmentDetails: updatedInstallments }
-        });
+            await tx.order.update({
+                where: { id: orderId },
+                data: { installmentDetails: updatedInstallments }
+            });
+        }, { isolationLevel: 'Serializable' });
 
         revalidatePath('/admin/pedidos');
         revalidatePath('/admin/clientes');
@@ -761,22 +789,34 @@ export async function updateInstallmentDueDateAction(orderId: string, installmen
 // Update Installment Amount
 export async function updateInstallmentAmountAction(orderId: string, installmentNumber: number, newAmount: number, _user?: User | null) {
     try {
-        await requireStaff();
-        const order = await db.order.findUnique({ where: { id: orderId } });
-        if (!order) throw new Error('Order not found');
+        const session = await requireSession(INSTALLMENT_EDIT_ROLES);
+        const amount = parseMoney(newAmount);
+        if (amount === null || amount < 0 || amount > 10_000_000) throw new Error('Valor da parcela inválido.');
 
-        const installments = (order.installmentDetails as any[]) || [];
-        const updatedInstallments = installments.map((inst: any) => {
-            if (inst.installmentNumber === installmentNumber) {
-                return { ...inst, amount: newAmount };
-            }
-            return inst;
-        });
+        await db.$transaction(async (tx: any) => {
+            const order = await tx.order.findUnique({ where: { id: orderId } });
+            if (!order) throw new Error('Pedido não encontrado.');
+            assertOrderAccess(session, order);
 
-        await db.order.update({
-            where: { id: orderId },
-            data: { installmentDetails: updatedInstallments }
-        });
+            const installments = (order.installmentDetails as any[]) || [];
+            const target = installments.find((inst: any) => inst.installmentNumber === installmentNumber);
+            if (!target) throw new Error(`Parcela ${installmentNumber} não encontrada neste pedido.`);
+            // A tela só deixa editar parcela em aberto; parcela quitada não muda de valor.
+            if (target.status === 'Pago') throw new Error('Esta parcela já está paga; estorne o pagamento antes de mudar o valor.');
+
+            const updatedInstallments = installments.map((inst: any) => {
+                if (inst.installmentNumber !== installmentNumber) return inst;
+                const paid = Number(inst.paidAmount) || 0;
+                // Status coerente com o novo valor (antes ficava o antigo).
+                const status = paid > 0 && paid >= amount - 0.01 ? 'Pago' : paid > 0 ? 'Parcial' : 'Pendente';
+                return { ...inst, amount, status };
+            });
+
+            await tx.order.update({
+                where: { id: orderId },
+                data: { installmentDetails: updatedInstallments }
+            });
+        }, { isolationLevel: 'Serializable' });
 
         revalidatePath('/admin/pedidos');
         revalidatePath('/admin/clientes');
@@ -790,7 +830,8 @@ export async function updateInstallmentAmountAction(orderId: string, installment
 // Reverse Installment Payment
 export async function reverseInstallmentPaymentAction(orderId: string, installmentNumber: number, paymentId: string, _user?: User | null) {
     try {
-        const session = await requireStaff();
+        // A tela não deixa o vendedor de cobrança estornar; agora o servidor também não.
+        const session = await requireSession(REVERSE_PAYMENT_ROLES);
 
         // Check for open cash register
         const activeCash = await (db as any).cashRegister.findFirst({ where: { status: 'ABERTO' } });
@@ -798,44 +839,33 @@ export async function reverseInstallmentPaymentAction(orderId: string, installme
             return { success: false, error: 'Nenhum caixa aberto. Abra o caixa antes de realizar estornos.', code: 'CASH_CLOSED' };
         }
 
-        const order = await db.order.findUnique({ where: { id: orderId } });
-        if (!order) throw new Error('Order not found');
+        // Leitura DENTRO da transação: antes o pedido era lido fora dela, e um
+        // pagamento registrado nesse meio-tempo era apagado pela gravação do estorno.
+        const found = await db.$transaction(async (tx: any) => {
+            const order = await tx.order.findUnique({ where: { id: orderId } });
+            if (!order) throw new Error('Pedido não encontrado.');
+            assertOrderAccess(session, order);
 
-        const installments = (order.installmentDetails as any) || [];
+            const installments = (order.installmentDetails as any) || [];
+            const inst = installments.find((i: any) => i.installmentNumber === installmentNumber);
+            const paymentToRemove = (inst?.payments || []).find((p: any) => p.id === paymentId);
+            if (!paymentToRemove) return false;
 
-        // Find payment to remove first (need its amount and method for CashMovement)
-        let paymentToRemove: any = null;
-        for (const inst of installments) {
-            if (inst.installmentNumber === installmentNumber) {
-                paymentToRemove = (inst.payments || []).find((p: any) => p.id === paymentId);
-                break;
-            }
-        }
-
-        if (!paymentToRemove) {
-            return { success: false, error: 'Pagamento não encontrado.' };
-        }
-
-        const updatedInstallments = installments.map((inst: any) => {
-            if (inst.installmentNumber === installmentNumber) {
-                const payments = (inst.payments || []) as any[];
-                const newPaid = Math.max(0, (inst.paidAmount || 0) - paymentToRemove.amount);
+            const removedAmount = parseMoney(paymentToRemove.amount) ?? 0;
+            const updatedInstallments = installments.map((i: any) => {
+                if (i.installmentNumber !== installmentNumber) return i;
+                const newPaid = Math.max(0, (toCents(Number(i.paidAmount) || 0) - toCents(removedAmount)) / 100);
                 let newStatus = 'Pendente';
-                if (newPaid >= (inst.amount - 0.01)) newStatus = 'Pago';
+                if (newPaid > 0 && newPaid >= (i.amount - 0.01)) newStatus = 'Pago';
                 else if (newPaid > 0) newStatus = 'Parcial';
                 return {
-                    ...inst,
+                    ...i,
                     paidAmount: newPaid,
                     status: newStatus,
-                    payments: payments.filter((p: any) => p.id !== paymentId),
+                    payments: ((i.payments || []) as any[]).filter((p: any) => p.id !== paymentId),
                 };
-            }
-            return inst;
-        });
+            });
 
-        const pmMethod = mapPaymentMethod(paymentToRemove.method ?? '');
-
-        await db.$transaction(async (tx: any) => {
             await tx.order.update({
                 where: { id: orderId },
                 data: { installmentDetails: updatedInstallments },
@@ -845,8 +875,8 @@ export async function reverseInstallmentPaymentAction(orderId: string, installme
                 data: {
                     cashRegisterId: activeCash.id,
                     type: 'ESTORNO',
-                    paymentMethod: pmMethod,
-                    amount: paymentToRemove.amount,
+                    paymentMethod: mapPaymentMethod(paymentToRemove.method ?? ''),
+                    amount: removedAmount,
                     referenceType: 'order',
                     referenceId: orderId,
                     reason: `Estorno parcela ${installmentNumber} — Pedido ${orderId.slice(-6).toUpperCase()}`,
@@ -854,7 +884,12 @@ export async function reverseInstallmentPaymentAction(orderId: string, installme
                     createdByName: session.name,
                 },
             });
-        });
+            return true;
+        }, { isolationLevel: 'Serializable' });
+
+        if (!found) {
+            return { success: false, error: 'Pagamento não encontrado.' };
+        }
 
         revalidatePath('/admin/pedidos');
         revalidatePath('/admin/caixa');

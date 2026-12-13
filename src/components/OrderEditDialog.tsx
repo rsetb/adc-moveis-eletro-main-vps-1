@@ -117,7 +117,6 @@ export function OrderEditDialog({ open, onOpenChange, order, onOrderUpdated }: O
 
     // Local state for editing
     const [installmentsInput, setInstallmentsInput] = useState(1);
-    const [commissionInput, setCommissionInput] = useState('0,00');
     const [observationsInput, setObservationsInput] = useState('');
     const [discountInput, setDiscountInput] = useState(0);
     const [downPaymentInput, setDownPaymentInput] = useState(0);
@@ -162,7 +161,6 @@ export function OrderEditDialog({ open, onOpenChange, order, onOrderUpdated }: O
     useEffect(() => {
         if (order) {
             setInstallmentsInput(order.installments || 1);
-            setCommissionInput(formatBRL(order.commission));
             setObservationsInput(order.observations || '');
             setDiscountInput(order.discount || 0);
             setDownPaymentInput(0);
@@ -232,22 +230,6 @@ export function OrderEditDialog({ open, onOpenChange, order, onOrderUpdated }: O
             installments: installmentsInput,
             discount: discountInput
         }, auditLogAction, user);
-    };
-
-    const handleCalculateCommission = () => {
-        if (!order || !user) return;
-        updateOrderDetails(order.id, { isCommissionManual: false }, auditLogAction, user);
-        toast({ title: 'Comissão Recalculada!', description: `A comissão do pedido #${order.id} foi recalculada.` });
-    };
-
-    const handleUpdateCommission = () => {
-        if (!order || !user) return;
-        const value = parseFloat(commissionInput.replace(/\./g, '').replace(',', '.'));
-        if (isNaN(value) || value < 0) {
-            toast({ title: 'Valor inválido', description: 'Por favor, insira um valor de comissão válido.', variant: 'destructive' });
-            return;
-        }
-        updateOrderDetails(order.id, { commission: value, isCommissionManual: true }, auditLogAction, user);
     };
 
     const handleUpdateOrderDate = async () => {

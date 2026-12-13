@@ -3,6 +3,7 @@ import { revalidatePath } from 'next/cache';
 import { notifyChange } from '@/lib/change-notifier';
 import { allocateNextCustomerCode, normalizeCustomerCodeInput } from '@/lib/customer-code';
 import { matchCpf, matchName, matchPhoneTail } from '@/lib/customer-match';
+import { deductStock, type StockActor } from '@/lib/stock';
 
 /*
  * Criação do pedido definitivo — USO EXCLUSIVO NO SERVIDOR.
@@ -158,6 +159,8 @@ export type CreateOrderOptions = {
      * fila; e dois cliques simultâneos em "Confirmar" não geram pedido duplicado.
      */
     claimTemporaryOrderId?: string;
+    /** Quem está criando/confirmando: vai para o histórico de estoque. */
+    actor?: StockActor;
 };
 
 export async function createOrderRecord(orderData: any, customerData: any, options: CreateOrderOptions = {}) {
@@ -176,29 +179,16 @@ export async function createOrderRecord(orderData: any, customerData: any, optio
                 }
             }
 
-            // 1. Check stock and deduct for catalog products only
+            // 1-2. Baixa do estoque (só produtos do catálogo). Um comando condicional por
+            //      item: antes gravava o valor absoluto lido antes, e dois pedidos ao mesmo
+            //      tempo apagavam o desconto um do outro. Agora a saída também fica no
+            //      histórico como VENDA (antes só o cancelamento era registrado).
             for (const item of orderData.items) {
-                // Skip custom products
-                if (item.id.startsWith('CUSTOM-')) {
-                    continue;
-                }
-
-                // @ts-ignore
-                const product = await tx.product.findUnique({
-                    where: { id: item.id }
-                });
-
-                if (!product) throw new Error(`Produto ${item.name} não encontrado.`);
-                if ((product.stock || 0) < item.quantity) {
-                    throw new Error(`Estoque insuficiente para ${item.name}.`);
-                }
-
-                // 2. Deduct stock
-                // @ts-ignore
-                await tx.product.update({
-                    where: { id: item.id },
-                    data: { stock: (product.stock || 0) - item.quantity }
-                });
+                const id = String(item?.id ?? '');
+                if (!id || id.startsWith('CUSTOM-')) continue;
+                const qty = Number(item.quantity);
+                if (!Number.isInteger(qty) || qty <= 0) throw new Error(`Quantidade inválida para ${item.name ?? id}.`);
+                await deductStock(tx, id, qty, { orderId: orderData.id, actor: options.actor, missing: 'throw' });
             }
 
             // 3. Cliente ANTES do pedido: o snapshot do pedido é gravado a partir da

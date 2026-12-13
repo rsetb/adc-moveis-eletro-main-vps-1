@@ -7,6 +7,7 @@ import { getCustomerSession } from '@/lib/customer-session';
 import { requireStaff } from '@/lib/auth-guard';
 import { allocateNextCustomerCode } from '@/lib/customer-code';
 import { createOrderRecord } from '@/lib/order-create';
+import { computeCommission } from '@/lib/commission';
 
 /**
  * Consulta usada pelo checkout PÚBLICO.
@@ -69,7 +70,7 @@ export async function createOrderAction(orderData: any, customerData: any) {
         // Pedido definitivo só pela equipe (o cliente cria pedido TEMPORÁRIO, revisado pela loja).
         // Antes esta ação era importada no checkout público e podia ser chamada direto,
         // com preços e cliente escolhidos pelo navegador.
-        await requireStaff();
+        const session = await requireStaff();
 
         // Cliente bloqueado não recebe pedido novo. A tela de Criar Pedido já
         // avisava, mas a regra só valia no navegador.
@@ -80,8 +81,25 @@ export async function createOrderAction(orderData: any, customerData: any) {
                 error: `Cliente bloqueado${blocked.blockedReason ? ` (motivo: ${blocked.blockedReason})` : ''}. Desbloqueie o cadastro antes de criar o pedido.`,
             };
         }
+
+        // Comissão, "comissão paga", cobrança Asaas e autoria vêm do servidor, não do
+        // navegador: antes um vendedor podia criar o pedido já com a comissão que quisesse.
+        const {
+            commission: _c, commissionPaid: _cp, commissionDate: _cd, isCommissionManual: _cm,
+            asaas: _a, createdById: _cbi, createdByName: _cbn, createdByRole: _cbr,
+            ...rest
+        } = orderData || {};
+        const safeOrder = {
+            ...rest,
+            commission: await computeCommission(rest.items, rest.sellerId),
+            commissionPaid: false,
+            isCommissionManual: false,
+            createdById: session.userId,
+            createdByName: session.name,
+            createdByRole: session.role,
+        };
+        return createOrderRecord(safeOrder, customerData, { actor: { id: session.userId, name: session.name } });
     } catch (error: any) {
         return { success: false, error: error?.message || 'Permissão negada.' };
     }
-    return createOrderRecord(orderData, customerData);
 }
