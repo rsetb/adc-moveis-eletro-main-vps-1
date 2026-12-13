@@ -10,6 +10,7 @@ import { PermissionsProvider } from '@/context/PermissionsContext';
 import { AdminProvider } from '@/context/AdminContext';
 import AdminSidebarNav from '@/components/AdminSidebarNav';
 import { PriceChangeAlerts } from '@/components/PriceChangeAlerts';
+import { RequestDecisionAlerts } from '@/components/RequestDecisionAlerts';
 import { useAuth } from '@/context/AuthContext';
 import {
     DropdownMenu,
@@ -268,6 +269,7 @@ export default function AdminLayoutClient({ children }: { children: React.ReactN
                         {/* ── Main content ── */}
                         <main className="flex-1 bg-background">
                             <div className="p-5 lg:p-7 space-y-1">
+                                <RequestDecisionAlerts />
                                 <PriceChangeAlerts />
                             </div>
                             <div className="px-5 lg:px-7 pb-8">

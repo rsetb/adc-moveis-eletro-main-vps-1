@@ -44,7 +44,8 @@ function PendingOrdersContent() {
     const targetId = searchParams.get('id');
     const { user } = useAuth();
     const canViewTrash = user?.role === 'admin' || user?.role === 'gerente';
-    const canReject = user?.role === 'admin' || user?.role === 'gerente';
+    // O vendedor de cobrança também recusa (o servidor limita aos clientes da carteira dele).
+    const canReject = user?.role === 'admin' || user?.role === 'gerente' || user?.role === 'vendedor_cobranca';
 
     const fetchPendingOrders = async () => {
         setIsLoading(true);

@@ -2,9 +2,8 @@
 
 import { db } from '@/lib/db';
 import { createOrderRecord } from '@/lib/order-create';
-import { requireSession, requireStaff } from '@/lib/auth-guard';
+import { requireSession } from '@/lib/auth-guard';
 import type { User } from '@/lib/types';
-import { logActionAction } from '@/app/actions/audit';
 import { notifyChange } from '@/lib/change-notifier';
 import { revalidatePath } from 'next/cache';
 import bcrypt from 'bcryptjs';
@@ -12,6 +11,7 @@ import { addMonths } from 'date-fns';
 import { randomInt } from 'node:crypto';
 import { findCustomerByCpf } from '@/lib/customer-lookup';
 import { computeCommission } from '@/lib/commission';
+import { REQUEST_DECIDER_ROLES, assertCanDecideRequest, recordRequestDecision, rejectRequest } from '@/lib/request-decision';
 
 /*
  * Entrada PÚBLICA do checkout. Tudo que vem do navegador é tratado como não confiável:
@@ -223,12 +223,9 @@ export async function createTemporaryOrderAction(payload: { orderData: any; cust
 }
 
 export async function confirmTemporaryOrderAction(tempId: string) {
-    const session = await import('@/lib/session').then(m => m.getSession());
-    if (!session) return { success: false, error: 'Permissão negada.' };
-    const canConfirm = ['admin', 'gerente', 'vendedor', 'vendedor_externo'].includes(session.role);
-    if (!canConfirm) return { success: false, error: 'Permissão negada.' };
     try {
-        const staff = await requireStaff();
+        // Inclui o vendedor de cobrança (só para clientes da carteira dele).
+        const staff = await requireSession(REQUEST_DECIDER_ROLES);
 
         const found = await db.temporaryOrder.findUnique({ where: { id: tempId } });
         if (!found) throw new Error('Pedido expirado ou não encontrado.');
@@ -237,6 +234,7 @@ export async function confirmTemporaryOrderAction(tempId: string) {
         if (!tempData?.orderData) return { success: false, error: 'Erro interno de processamento.' };
 
         const { orderData, customerData } = tempData;
+        await assertCanDecideRequest(staff, customerData);
 
         if (customerData?.cpf) {
             const current = await findCustomerByCpf(String(customerData.cpf));
@@ -266,6 +264,12 @@ export async function confirmTemporaryOrderAction(tempId: string) {
             revalidatePath('/admin/solicitacoes');
             revalidatePath('/admin/pedidos/pendentes');
             notifyChange('pendingOrders');
+            await recordRequestDecision(staff, 'accepted', {
+                tempId,
+                customerName: customerData?.name,
+                total: orderData?.total,
+                orderId: (result as any).orderId ?? orderData?.id,
+            });
         }
 
         return result;
@@ -284,34 +288,9 @@ export async function confirmTemporaryOrderAction(tempId: string) {
  */
 export async function cancelTemporaryOrderAction(tempId: string, reason: string, _user?: User | null) {
     try {
-        const session = await requireSession(['admin', 'gerente', 'vendedor', 'vendedor_externo']);
-        const user = { id: session.userId, name: session.name, role: session.role, username: session.username } as User;
-        const cleanedReason = String(reason || '').trim();
-        if (cleanedReason.length < 3) throw new Error('Informe um motivo (mínimo 3 caracteres).');
-
-        const existing = await db.temporaryOrder.findUnique({ where: { id: tempId } });
-        if (!existing) throw new Error('Solicitação não encontrada ou expirada.');
-        if ((existing as any).deletedAt) throw new Error('Solicitação já está na lixeira.');
-
-        await db.temporaryOrder.update({
-            where: { id: tempId },
-            data: {
-                deletedAt: new Date(),
-                rejectedAt: new Date(),
-                rejectedById: user.id,
-                rejectedByName: user.name,
-                rejectedByRole: user.role,
-                rejectReason: cleanedReason,
-            }
-        });
-
-        await logActionAction(
-            'Solicitação Rejeitada',
-            `Solicitação ${tempId} enviada para a lixeira. Motivo: ${cleanedReason}`,
-            user
-        );
-
-        notifyChange('pendingOrders');
+        // Inclui o vendedor de cobrança (só para clientes da carteira dele).
+        const session = await requireSession(REQUEST_DECIDER_ROLES);
+        await rejectRequest(session, tempId, reason);
         revalidatePath('/admin/pedidos');
 
         return { success: true };

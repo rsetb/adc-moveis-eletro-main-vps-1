@@ -6,6 +6,53 @@ import { findCustomerByCpf } from '@/lib/customer-lookup';
 import type { User } from '@/lib/types';
 import { logActionAction } from '@/app/actions/audit';
 import { requireSession, requireStaff } from '@/lib/auth-guard';
+import {
+    REQUEST_ACCEPTED,
+    REQUEST_DECIDER_ROLES,
+    REQUEST_REJECTED,
+    REQUEST_WATCHER_ROLES,
+    rejectRequest,
+} from '@/lib/request-decision';
+
+export type RequestDecision = {
+    id: string;
+    timestamp: string;
+    kind: 'accepted' | 'rejected';
+    userId: string | null;
+    userName: string | null;
+    userRole: string | null;
+    details: string;
+};
+
+/**
+ * Aceites e recusas de solicitações do site nas últimas 24 horas, para o aviso
+ * na tela do admin e do gerente. Só admin e gerente recebem.
+ */
+export async function getRecentRequestDecisionsAction(): Promise<{ success: boolean; data?: RequestDecision[]; error?: string }> {
+    try {
+        await requireSession(REQUEST_WATCHER_ROLES);
+        const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        const rows = await db.auditLog.findMany({
+            where: { action: { in: [REQUEST_ACCEPTED, REQUEST_REJECTED] }, timestamp: { gte: since } },
+            orderBy: { timestamp: 'desc' },
+            take: 30,
+        });
+        return {
+            success: true,
+            data: rows.map((r) => ({
+                id: r.id,
+                timestamp: r.timestamp,
+                kind: r.action === REQUEST_ACCEPTED ? 'accepted' : 'rejected',
+                userId: r.userId,
+                userName: r.userName,
+                userRole: r.userRole,
+                details: r.details ?? '',
+            })),
+        };
+    } catch (error: any) {
+        return { success: false, error: error.message };
+    }
+}
 
 async function getTrashRetentionDays(): Promise<number> {
     const result = await db.config.findUnique({ where: { key: 'storeSettings' } });
@@ -156,32 +203,9 @@ export async function getTrashedPendingOrdersAction(_user?: User | null) {
 
 export async function rejectTemporaryOrderToTrashAction(tempId: string, reason: string, _user?: User | null) {
     try {
-        const session = await assertTrashPermission(_user);
-        const cleanedReason = String(reason || '').trim();
-        if (cleanedReason.length < 3) throw new Error('Informe um motivo (mínimo 3 caracteres).');
-
-        const existing = await db.temporaryOrder.findUnique({ where: { id: tempId } });
-        if (!existing) throw new Error('Solicitação não encontrada ou expirada.');
-        if ((existing as any).deletedAt) throw new Error('Solicitação já está na lixeira.');
-
-        await db.temporaryOrder.update({
-            where: { id: tempId },
-            data: {
-                deletedAt: new Date(),
-                rejectedAt: new Date(),
-                rejectedById: session.userId,
-                rejectedByName: session.name,
-                rejectedByRole: session.role,
-                rejectReason: cleanedReason,
-            }
-        });
-
-        await logActionAction(
-            'Solicitação Rejeitada',
-            `Solicitação ${tempId} enviada para a lixeira. Motivo: ${cleanedReason}`,
-            { id: session.userId, username: session.username, name: session.name, role: session.role }
-        );
-
+        const session = await requireSession(REQUEST_DECIDER_ROLES);
+        // Mesma regra da outra tela de recusa (checkout-flow): lixeira, auditoria e aviso.
+        await rejectRequest(session, tempId, reason);
         return { success: true };
     } catch (error: any) {
         return { success: false, error: error.message };
