@@ -38,6 +38,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { WhatsAppIcon } from './WhatsAppIcon';
 import PixQRCode from '@/components/PixQRCode';
 import { generatePixPayload } from '@/lib/pix';
+import { buildWhatsAppLink } from '@/lib/whatsapp-link';
 
 function isValidCPF(cpf: string) {
   const digits = onlyDigits(String(cpf));
@@ -428,6 +429,12 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
     }
   }, [isSuccess, hasOpenedWhatsApp, lastOrder, tempOrderId, getWhatsAppUrl]);
 
+  // Usa o helper que põe o 55 (a Configuração guarda o telefone com 10-11 dígitos).
+  const blockedWhatsAppLink = buildWhatsAppLink(
+    settings?.storePhone,
+    `Olá, estou tentando fazer um pedido (CPF: ${blockedCustomer?.cpf || ''}) mas meu cadastro aparece com pendência. Poderia me ajudar?`,
+  );
+
   if (isSuccess) {
     const pixPayload = lastOrder && lastOrder.paymentMethod === 'Pix' && settings?.pixKey 
       ? generatePixPayload(settings.pixKey, settings.storeName || 'Loja', settings.storeCity || 'Cidade', tempOrderId || 'PEDIDO', lastOrder.total)
@@ -707,9 +714,19 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
       }
 
       setTempOrderId(tempRes.id!);
-      
+
+      // Preço, total e parcelas valem os do servidor (calculados pelo catálogo).
+      const serverOrder = 'order' in tempRes ? tempRes.order : undefined;
+      const confirmedOrder = serverOrder ? ({ ...orderToSave, ...serverOrder } as Order) : orderToSave;
+      if (serverOrder && Math.abs(serverOrder.total - orderToSave.total) >= 0.01) {
+        toast({
+          title: 'Valor atualizado',
+          description: `O preço de algum produto mudou. Total do pedido: ${formatCurrency(serverOrder.total)}.`,
+        });
+      }
+
       // Store last order for context (though not yet permanent)
-      setLastOrder(orderToSave);
+      setLastOrder(confirmedOrder);
 
       // Show success message
       toast({
@@ -938,15 +955,14 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
           </DialogHeader>
 
           <DialogFooter className="sm:justify-start">
-            <Button asChild className="w-full bg-[#25D366] hover:bg-[#128C7E] text-white">
-              <Link
-                href={`https://wa.me/${settings?.storePhone?.replace(/\D/g, '') || ''}?text=Olá, estou tentando fazer um pedido (CPF: ${blockedCustomer?.cpf}) mas meu cadastro aparece como bloqueado. Poderia me ajudar?`}
-                target="_blank"
-              >
-                <WhatsAppIcon className="mr-2 h-4 w-4" />
-                Falar com Vendedor no WhatsApp
-              </Link>
-            </Button>
+            {blockedWhatsAppLink && (
+              <Button asChild className="w-full bg-[#25D366] hover:bg-[#128C7E] text-white">
+                <a href={blockedWhatsAppLink} target="_blank" rel="noopener noreferrer">
+                  <WhatsAppIcon className="mr-2 h-4 w-4" />
+                  Falar com Vendedor no WhatsApp
+                </a>
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

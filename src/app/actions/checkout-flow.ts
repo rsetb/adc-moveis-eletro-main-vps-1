@@ -1,12 +1,14 @@
 'use server'
 
 import { db } from '@/lib/db';
-import { createOrderAction } from './checkout';
+import { createOrderRecord } from '@/lib/order-create';
+import { requireStaff } from '@/lib/auth-guard';
 import type { User } from '@/lib/types';
 import { logActionAction } from '@/app/actions/audit';
 import { notifyChange } from '@/lib/change-notifier';
 import { revalidatePath } from 'next/cache';
 import bcrypt from 'bcryptjs';
+import { addMonths } from 'date-fns';
 import { findCustomerByCpf } from '@/lib/customer-lookup';
 
 /*
@@ -51,6 +53,73 @@ async function computeCommission(items: any[], sellerId?: string) {
     }, 0);
 }
 
+/**
+ * Preço, total e parcelas do pedido online vêm do CATÁLOGO, nunca do navegador
+ * (antes dava para mandar uma TV a R$ 1,00 e o valor virava o pedido real).
+ * Do carrinho só se aproveitam o id do produto e a quantidade. Mesma regra do
+ * checkout: preço atual do produto e, no Crediário, o menor nº máximo de
+ * parcelas entre os itens, com vencimentos mensais a partir de hoje.
+ */
+async function priceOrderFromCatalog(rawItems: unknown, paymentMethod: string) {
+    const requested = (Array.isArray(rawItems) ? rawItems : []).slice(0, 100).map((i: any) => ({
+        id: String(i?.id ?? ''),
+        quantity: Math.min(999, Math.max(1, Math.floor(Number(i?.quantity) || 1))),
+    }));
+    if (requested.length === 0) throw new Error('Carrinho vazio.');
+    if (requested.some(r => !r.id || r.id.startsWith('CUSTOM-'))) throw new Error('Produto inválido no carrinho.');
+
+    const products: any[] = await db.product.findMany({ where: { id: { in: requested.map(r => r.id) } } });
+    const items = requested.map(r => {
+        const p = products.find(prod => prod.id === r.id);
+        // Oculto continua vendável (a página do produto abre por link direto); excluído não.
+        if (!p || p.deletedAt || !(Number(p.price) > 0)) {
+            throw new Error('Um produto do carrinho não está mais disponível. Remova-o e tente novamente.');
+        }
+        const firstImage = Array.isArray(p.imageUrls) && typeof p.imageUrls[0] === 'string' ? p.imageUrls[0] : (p.imageUrl || '');
+        return {
+            id: p.id as string,
+            name: String(p.name || '').slice(0, 300),
+            price: Number(p.price),
+            quantity: r.quantity,
+            imageUrl: firstImage.startsWith('data:') ? '' : firstImage,
+            maxInstallments: Math.max(1, Math.floor(Number(p.maxInstallments) || 1)),
+        };
+    });
+
+    const totalCents = items.reduce((sum, i) => sum + Math.round(i.price * 100) * i.quantity, 0);
+    const now = new Date();
+
+    let installments = 0;
+    let installmentDetails: any[] = [];
+    if (paymentMethod === 'Crediário') {
+        installments = Math.min(...items.map(i => i.maxInstallments));
+        const base = Math.floor(totalCents / installments);
+        let remainder = totalCents % installments;
+        installmentDetails = Array.from({ length: installments }, (_, idx) => {
+            let cents = base;
+            if (remainder > 0) { cents++; remainder--; }
+            return {
+                id: `inst-online-${now.getTime()}-${idx + 1}`,
+                installmentNumber: idx + 1,
+                amount: cents / 100,
+                dueDate: addMonths(now, idx + 1).toISOString(),
+                status: 'Pendente',
+                paidAmount: 0,
+                payments: [],
+            };
+        });
+    }
+
+    return {
+        items: items.map(({ maxInstallments: _max, ...item }) => item),
+        total: totalCents / 100,
+        installments,
+        installmentValue: installmentDetails[0]?.amount || 0,
+        installmentDetails,
+        firstDueDate: addMonths(now, 1).toISOString(),
+    };
+}
+
 async function sanitizePublicOrder(payload: { orderData: any; customerData: any }) {
     const customer = pickCustomer(payload?.customerData);
     if (!customer.cpf || customer.cpf.length !== 11) throw new Error('CPF inválido.');
@@ -80,16 +149,9 @@ async function sanitizePublicOrder(payload: { orderData: any; customerData: any 
     }
 
     const raw = payload?.orderData || {};
-    const items = (Array.isArray(raw.items) ? raw.items : []).slice(0, 100).map((i: any) => ({
-        id: String(i?.id ?? ''),
-        name: String(i?.name ?? '').slice(0, 300),
-        price: Number(i?.price) || 0,
-        quantity: Math.max(1, Math.floor(Number(i?.quantity) || 1)),
-        imageUrl: typeof i?.imageUrl === 'string' && !i.imageUrl.startsWith('data:') ? i.imageUrl : '',
-    }));
-    if (items.length === 0) throw new Error('Carrinho vazio.');
-
     const paymentMethod = PAYMENT_METHODS.includes(raw.paymentMethod) ? raw.paymentMethod : 'Crediário';
+    const priced = await priceOrderFromCatalog(raw.items, paymentMethod);
+    const { items } = priced;
     const { password: _pw, ...snapshot } = customerData;
 
     const orderData = {
@@ -97,15 +159,15 @@ async function sanitizePublicOrder(payload: { orderData: any; customerData: any 
         date: new Date().toISOString(),
         customer: snapshot,
         items,
-        total: Number(raw.total) || 0,
-        subtotal: Number(raw.subtotal ?? raw.total) || 0,
+        total: priced.total,
+        subtotal: priced.total,
         discount: 0,
         downPayment: 0,
         paymentMethod,
-        installments: Number(raw.installments) || 0,
-        installmentValue: Number(raw.installmentValue) || 0,
-        installmentDetails: Array.isArray(raw.installmentDetails) ? raw.installmentDetails.slice(0, 60) : [],
-        firstDueDate: raw.firstDueDate || null,
+        installments: priced.installments,
+        installmentValue: priced.installmentValue,
+        installmentDetails: priced.installmentDetails,
+        firstDueDate: priced.firstDueDate,
         status: 'Processando',
         observations: typeof raw.observations === 'string' ? raw.observations.slice(0, 1000) : '',
         sellerId,
@@ -150,7 +212,20 @@ export async function createTemporaryOrderAction(payload: { orderData: any; cust
         revalidatePath('/admin/pedidos/pendentes');
         notifyChange('pendingOrders');
 
-        return { success: true, id: tempOrder.id };
+        // Valores calculados no servidor: a tela de sucesso, o Pix e o WhatsApp usam estes.
+        const o = clean.orderData;
+        return {
+            success: true,
+            id: tempOrder.id,
+            order: {
+                items: o.items,
+                total: o.total,
+                subtotal: o.subtotal,
+                installments: o.installments,
+                installmentValue: o.installmentValue,
+                installmentDetails: o.installmentDetails,
+            },
+        };
     } catch (error: any) {
         if (error instanceof CustomerBlockedError) {
             return { success: false, blocked: true, error: error.message };
@@ -166,41 +241,35 @@ export async function confirmTemporaryOrderAction(tempId: string) {
     const canConfirm = ['admin', 'gerente', 'vendedor', 'vendedor_externo'].includes(session.role);
     if (!canConfirm) return { success: false, error: 'Permissão negada.' };
     try {
-        // Solicitação enviada antes do bloqueio: não vira pedido real. Checado antes
-        // de apagar, para a solicitação continuar na fila (o vendedor pode rejeitar).
-        const pending = await db.temporaryOrder.findUnique({ where: { id: tempId } });
-        const pendingCpf = String((pending as any)?.data?.customerData?.cpf || '');
-        if (pendingCpf) {
-            const current = await findCustomerByCpf(pendingCpf);
+        await requireStaff();
+
+        const found = await db.temporaryOrder.findUnique({ where: { id: tempId } });
+        if (!found) throw new Error('Pedido expirado ou não encontrado.');
+        if ((found as any).deletedAt) throw new Error('Esta solicitação foi rejeitada e está na lixeira.');
+        const tempData: any = (found as any).data;
+        if (!tempData?.orderData) return { success: false, error: 'Erro interno de processamento.' };
+
+        const { orderData, customerData } = tempData;
+
+        if (customerData?.cpf) {
+            const current = await findCustomerByCpf(String(customerData.cpf));
             const c: any = current.success && current.source === 'active' ? current.data : null;
+            // Solicitação enviada antes do bloqueio: não vira pedido real e continua
+            // na fila (o vendedor pode rejeitar).
             if (c?.blocked) {
                 return {
                     success: false,
                     error: `Cliente bloqueado${c.blockedReason ? ` (motivo: ${c.blockedReason})` : ''}. Desbloqueie o cadastro antes de confirmar ou rejeite a solicitação.`,
                 };
             }
+            // Se o CPF foi cadastrado entre o pedido e a confirmação, não sobrescreve a senha existente.
+            if (c && customerData.password) delete customerData.password;
         }
 
-        // Atomically read + delete the temp order in a single transaction to prevent
-        // race condition where two concurrent "Confirmar" clicks create duplicate real orders.
-        let tempData: any = null;
-        await db.$transaction(async (tx) => {
-            const found = await tx.temporaryOrder.findUnique({ where: { id: tempId } });
-            if (!found) throw new Error('Pedido expirado ou não encontrado.');
-            if ((found as any).deletedAt) throw new Error('Esta solicitação foi rejeitada e está na lixeira.');
-            tempData = (found as any).data;
-            await tx.temporaryOrder.delete({ where: { id: tempId } });
-        });
-
-        if (!tempData) return { success: false, error: 'Erro interno de processamento.' };
-
-        const { orderData, customerData } = tempData;
-        // Se o CPF foi cadastrado entre o pedido e a confirmação, não sobrescreve a senha existente.
-        if (customerData?.password && customerData?.cpf) {
-            const already = await findCustomerByCpf(String(customerData.cpf));
-            if (already.success && already.source === 'active' && already.data) delete customerData.password;
-        }
-        const result = await createOrderAction(orderData, customerData);
+        // A solicitação só é apagada junto com a criação do pedido, na mesma transação:
+        // se der erro (ex.: estoque insuficiente) ela continua na fila, e dois cliques
+        // simultâneos em "Confirmar" não geram pedido duplicado.
+        const result = await createOrderRecord(orderData, customerData, { claimTemporaryOrderId: tempId });
 
         if (result.success) {
             revalidatePath('/admin/pedidos');
