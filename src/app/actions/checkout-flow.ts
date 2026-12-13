@@ -11,6 +11,7 @@ import { addMonths } from 'date-fns';
 import { randomInt } from 'node:crypto';
 import { findCustomerByCpf } from '@/lib/customer-lookup';
 import { computeCommission } from '@/lib/commission';
+import { deliveryFeeCents, findDeliveryZone } from '@/lib/delivery-fee';
 import { REQUEST_DECIDER_ROLES, assertCanDecideRequest, recordRequestDecision, rejectRequest } from '@/lib/request-decision';
 
 /*
@@ -47,7 +48,7 @@ class CustomerBlockedError extends Error {
  * checkout: preço atual do produto e, no Crediário, o menor nº máximo de
  * parcelas entre os itens, com vencimentos mensais a partir de hoje.
  */
-async function priceOrderFromCatalog(rawItems: unknown, paymentMethod: string) {
+async function priceOrderFromCatalog(rawItems: unknown, paymentMethod: string, feeCents = 0) {
     const requested = (Array.isArray(rawItems) ? rawItems : []).slice(0, 100).map((i: any) => ({
         id: String(i?.id ?? ''),
         quantity: Math.min(999, Math.max(1, Math.floor(Number(i?.quantity) || 1))),
@@ -73,7 +74,9 @@ async function priceOrderFromCatalog(rawItems: unknown, paymentMethod: string) {
         };
     });
 
-    const totalCents = items.reduce((sum, i) => sum + Math.round(i.price * 100) * i.quantity, 0);
+    const subtotalCents = items.reduce((sum, i) => sum + Math.round(i.price * 100) * i.quantity, 0);
+    // Taxa de entrega somada ao total (e às parcelas do crediário), como no pedido do admin.
+    const totalCents = subtotalCents + feeCents;
     const now = new Date();
 
     let installments = 0;
@@ -99,6 +102,8 @@ async function priceOrderFromCatalog(rawItems: unknown, paymentMethod: string) {
 
     return {
         items: items.map(({ maxInstallments: _max, ...item }) => item),
+        subtotal: subtotalCents / 100,
+        deliveryFee: feeCents / 100,
         total: totalCents / 100,
         installments,
         installmentValue: installmentDetails[0]?.amount || 0,
@@ -142,7 +147,12 @@ async function sanitizePublicOrder(payload: { orderData: any; customerData: any 
 
     const raw = payload?.orderData || {};
     const paymentMethod = PAYMENT_METHODS.includes(raw.paymentMethod) ? raw.paymentMethod : 'Crediário';
-    const priced = await priceOrderFromCatalog(raw.items, paymentMethod);
+    // Taxa de entrega pelo bairro do cliente e pelas taxas cadastradas na loja
+    // (nunca pelo valor que o navegador mandar).
+    const settingsRow = await db.config.findUnique({ where: { key: 'storeSettings' } });
+    const zones = (settingsRow?.value as any)?.deliveryZones;
+    const zone = findDeliveryZone(Array.isArray(zones) ? zones : [], customer.neighborhood || '');
+    const priced = await priceOrderFromCatalog(raw.items, paymentMethod, deliveryFeeCents(zone));
     const { items } = priced;
     const { password: _pw, ...snapshot } = customerData;
 
@@ -154,7 +164,9 @@ async function sanitizePublicOrder(payload: { orderData: any; customerData: any 
         customer: snapshot,
         items,
         total: priced.total,
-        subtotal: priced.total,
+        subtotal: priced.subtotal,
+        deliveryFee: priced.deliveryFee,
+        deliveryFeePaid: false,
         discount: 0,
         downPayment: 0,
         paymentMethod,
@@ -208,6 +220,7 @@ export async function createTemporaryOrderAction(payload: { orderData: any; cust
                 items: o.items,
                 total: o.total,
                 subtotal: o.subtotal,
+                deliveryFee: o.deliveryFee,
                 installments: o.installments,
                 installmentValue: o.installmentValue,
                 installmentDetails: o.installmentDetails,

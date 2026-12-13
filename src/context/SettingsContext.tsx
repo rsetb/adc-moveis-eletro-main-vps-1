@@ -28,7 +28,7 @@ const initialSettings: StoreSettings = {
 
 interface SettingsContextType {
     settings: StoreSettings;
-    updateSettings: (newSettings: Partial<StoreSettings>) => Promise<void>;
+    updateSettings: (newSettings: Partial<StoreSettings>) => Promise<boolean>;
     isLoading: boolean;
     restoreSettings: (settings: StoreSettings) => Promise<void>;
     resetSettings: () => Promise<void>;
@@ -75,7 +75,8 @@ export const SettingsProvider = ({ children }: { children: ReactNode }) => {
         };
     }, [isAdmin]);
 
-    const updateSettings = async (newSettings: Partial<StoreSettings>) => {
+    /** Devolve true só quando salvou de verdade (a tela mostra "salvo" com base nisso). */
+    const updateSettings = async (newSettings: Partial<StoreSettings>): Promise<boolean> => {
         try {
             const cleanedNewSettings = Object.fromEntries(
                 Object.entries(newSettings).filter(([, value]) => value !== undefined)
@@ -87,16 +88,19 @@ export const SettingsProvider = ({ children }: { children: ReactNode }) => {
 
             if (!result.success) throw new Error(result.error);
 
-            setSettings(updatedValue);
+            // O servidor pode ter ajustado algo (ex.: taxas de entrega); vale o que foi gravado.
+            setSettings(('data' in result && result.data) ? { ...initialSettings, ...result.data } : updatedValue);
 
             logAction('Atualização de Configurações', `Configurações da loja foram alteradas.`, user);
             toast({
                 title: "Configurações Salvas!",
                 description: "As informações da loja foram atualizadas com sucesso.",
             });
+            return true;
         } catch (error) {
             console.error("Error updating settings:", error);
             toast({ title: "Erro", description: "Não foi possível salvar as configurações.", variant: "destructive" });
+            return false;
         }
     };
 

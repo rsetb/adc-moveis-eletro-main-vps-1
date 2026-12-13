@@ -39,6 +39,7 @@ import { WhatsAppIcon } from './WhatsAppIcon';
 import PixQRCode from '@/components/PixQRCode';
 import { generatePixPayload } from '@/lib/pix';
 import { buildWhatsAppLink } from '@/lib/whatsapp-link';
+import { findDeliveryZone } from '@/lib/delivery-fee';
 
 function isValidCPF(cpf: string) {
   const digits = onlyDigits(String(cpf));
@@ -212,7 +213,6 @@ export default function CheckoutForm() {
             state: d.state || 'CE',
           });
           setIsNewCustomer(false);
-          checkNeighborhoodFee(d.neighborhood || '', d.zip || '');
           toast({ title: 'Seus dados foram preenchidos', description: 'Confira o endereço antes de finalizar.' });
         } else if (result.status === 'exists') {
           setIsNewCustomer(false);
@@ -277,21 +277,18 @@ export default function CheckoutForm() {
   const sellerName = form.watch('sellerName');
   const paymentMethod = form.watch('paymentMethod');
 
-  const [deliveryFee, setDeliveryFee] = useState(0);
+  // Taxa de entrega pelo bairro, com a mesma regra do servidor (que é quem soma
+  // a taxa ao pedido). Recalculada sempre que o bairro muda, inclusive digitado
+  // à mão; antes só era conferida ao buscar o CEP.
+  const neighborhoodValue = form.watch('neighborhood');
+  const deliveryZone = useMemo(
+    () => findDeliveryZone(settings?.deliveryZones, neighborhoodValue || ''),
+    [settings?.deliveryZones, neighborhoodValue]
+  );
+  const deliveryFee = deliveryZone ? Math.round(Number(deliveryZone.fee) * 100) / 100 : 0;
 
-  const checkNeighborhoodFee = (neighborhood: string, cep?: string) => {
-    const norm = neighborhood.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-    const digits = (cep || '').replace(/\D/g, '');
-    const zones = settings?.deliveryZones ?? [];
-    let matchedFee = 0;
-    for (const zone of zones) {
-      const keyMatch = zone.keywords.some(k => norm.includes(k.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')));
-      const cepMatch = zone.cepPrefixes.some(p => digits.length === 8 && digits.startsWith(p));
-      if (keyMatch || cepMatch) { matchedFee = zone.fee; break; }
-    }
-    setDeliveryFee(matchedFee);
-    return matchedFee;
-  };
+  const checkNeighborhoodFee = (neighborhood: string, _cep?: string) =>
+    findDeliveryZone(settings?.deliveryZones, neighborhood);
 
   const handleZipBlur = async (e: React.FocusEvent<HTMLInputElement>) => {
     const zip = e.target.value.replace(/\D/g, '');
@@ -321,14 +318,12 @@ export default function CheckoutForm() {
       form.setValue('city', data.localidade || '');
       form.setValue('state', data.uf || '');
 
-      const fee = checkNeighborhoodFee(data.bairro || '', zip);
+      const zone = checkNeighborhoodFee(data.bairro || '', zip);
 
-      if (fee > 0) {
-        const zone = (settings?.deliveryZones ?? []).find(z => z.fee === fee);
-        const label = zone?.name ?? 'Bairro especial';
+      if (zone) {
         toast({
           title: "Aviso de Taxa de Entrega",
-          description: `${label}: taxa de R$ ${fee},00 será cobrada pelo vendedor.`,
+          description: `${zone.name}: taxa de ${formatCurrency(zone.fee)} somada ao total do pedido.`,
         });
       } else {
         toast({
@@ -349,7 +344,8 @@ export default function CheckoutForm() {
 
 
   const total = getCartTotal();
-  const finalTotal = total;
+  // Taxa de entrega somada ao total, como o servidor faz.
+  const finalTotal = Math.round((total + deliveryFee) * 100) / 100;
 
   const orderMaxInstallments = useMemo(() => {
     if (!lastOrder) return 1;
@@ -398,7 +394,7 @@ PRODUTOS:
 ${productsText}
 
 ---------------------------
-TOTAL DA COMPRA: ${formatCurrency(lastOrder.total)}
+${(lastOrder.deliveryFee || 0) > 0 ? `TAXA DE ENTREGA: ${formatCurrency(lastOrder.deliveryFee || 0)}\n` : ''}TOTAL DA COMPRA: ${formatCurrency(lastOrder.total)}
 FORMA DE PAGAMENTO: ${lastOrder.paymentMethod}
 CONDIÇÃO SUGERIDA: ${lastOrder.paymentMethod === 'Crediário' ? `Até ${finalMaxInstallments}x` : '-'}
  
@@ -497,6 +493,12 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
                 })}
               </ul>
               <Separator />
+              {(lastOrder.deliveryFee || 0) > 0 && (
+                <div className="flex justify-between text-sm text-amber-700">
+                  <span>Taxa de entrega</span>
+                  <span>+ {formatCurrency(lastOrder.deliveryFee || 0)}</span>
+                </div>
+              )}
               <div className="flex justify-between items-end">
                 <span className="text-sm font-medium text-muted-foreground">Total do Pedido</span>
                 <span className="text-xl font-bold text-primary">{formatCurrency(lastOrder.total)}</span>
@@ -788,7 +790,7 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
             <div className="flex items-start gap-2 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5">
               <span className="mt-0.5">🚚</span>
               <span>
-                <strong>Aviso:</strong> taxa de entrega ({(settings?.deliveryZones ?? []).find(z => z.fee === deliveryFee)?.name ?? 'Entrega'}) de <strong>{formatCurrency(deliveryFee)}</strong> será cobrada pelo vendedor.
+                <strong>Taxa de entrega</strong> ({deliveryZone?.name ?? 'Entrega'}): <strong>{formatCurrency(deliveryFee)}</strong>, já somada ao total.
               </span>
             </div>
           )}

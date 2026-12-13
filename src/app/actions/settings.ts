@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import type { StoreSettings } from '@/lib/types';
 import { getSession } from '@/lib/session';
 import { requireManagement } from '@/lib/auth-guard';
+import { sanitizeDeliveryZones } from '@/lib/delivery-fee';
 
 const STAFF_ROLES = ['admin', 'gerente', 'vendedor', 'vendedor_externo', 'vendedor_cobranca'];
 
@@ -54,12 +55,17 @@ export async function updateSettingsAction(newSettings: StoreSettings) {
         await requireManagement();
     } catch (e) { return authFailure(e); }
     try {
+        if (!newSettings || typeof newSettings !== 'object') throw new Error('Configurações inválidas.');
+        // Taxas de entrega: a mesma limpeza da tela (nome obrigatório, taxa válida,
+        // palavras-chave refeitas pelo nome), porque o pedido online cobra por elas.
+        const value: StoreSettings = { ...newSettings };
+        if ('deliveryZones' in value) value.deliveryZones = sanitizeDeliveryZones(value.deliveryZones);
         await db.config.upsert({
             where: { key: 'storeSettings' },
-            update: { value: newSettings as any },
-            create: { key: 'storeSettings', value: newSettings as any }
+            update: { value: value as any },
+            create: { key: 'storeSettings', value: value as any }
         });
-        return { success: true };
+        return { success: true, data: value };
     } catch (error: any) {
         return { success: false, error: error.message };
     }

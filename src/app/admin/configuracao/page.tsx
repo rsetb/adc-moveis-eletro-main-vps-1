@@ -19,6 +19,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useToast } from '@/hooks/use-toast';
 import { useAudit } from '@/context/AuditContext';
 import { usePermissions } from '@/context/PermissionsContext';
+import { sanitizeDeliveryZones } from '@/lib/delivery-fee';
 import { ALL_SECTIONS } from '@/lib/permissions';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
@@ -1016,7 +1017,7 @@ export default function ConfiguracaoPage() {
             Taxas de Entrega por Bairro
           </CardTitle>
           <CardDescription>
-            Configure os bairros com taxa de entrega adicional. O valor será aplicado automaticamente ao pedido pelo CEP.
+            Configure os bairros com taxa de entrega adicional. A taxa é somada ao total do pedido feito pelo site quando o bairro do cliente tem o nome cadastrado. Use só o nome do bairro (ex.: "Sapiranga" ou "Sapiranga-Coité"); a data ou outro texto vai na observação.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -1087,11 +1088,14 @@ export default function ConfiguracaoPage() {
               type="button"
               size="sm"
               onClick={async () => {
-                const zonesWithKeywords = localZones.map(z => ({
-                  ...z,
-                  keywords: z.keywords.length ? z.keywords : [z.name.toLowerCase()],
-                }));
-                await updateSettings({ deliveryZones: zonesWithKeywords });
+                // Bairro sem nome fazia todo endereço "pagar" a taxa.
+                if (localZones.some(z => z.name.trim() === '')) {
+                  toast({ title: 'Preencha o nome do bairro', description: 'Todo bairro precisa de um nome, ou remova a linha vazia.', variant: 'destructive' });
+                  return;
+                }
+                // Palavras-chave e prefixos são refeitos pelo nome no servidor.
+                const ok = await updateSettings({ deliveryZones: sanitizeDeliveryZones(localZones) });
+                if (!ok) return;
                 setZonesSaved(true);
                 setTimeout(() => setZonesSaved(false), 2000);
                 toast({ title: 'Taxas salvas!', description: 'As taxas de entrega foram atualizadas.' });
