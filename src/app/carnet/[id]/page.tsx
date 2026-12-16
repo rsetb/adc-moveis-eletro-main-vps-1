@@ -52,8 +52,9 @@ const CarnetContent = ({ order, settings, pixPayload, productCodeById, deliveryF
     const totalFinanciado = useMemo(() => {
         const financedFromInstallments = (order.installmentDetails || []).reduce((sum, inst) => sum + (inst.amount || 0), 0);
         if (financedFromInstallments > 0) return financedFromInstallments;
-        return Math.max(0, totalPedido - entrada);
-    }, [order.installmentDetails, totalPedido, entrada]);
+        // A taxa de entrega é cobrada à parte (fora das parcelas).
+        return Math.max(0, totalPedido - entrada - (order.deliveryFee || 0));
+    }, [order.installmentDetails, totalPedido, entrada, order.deliveryFee]);
     const isOrderPaidOff = useMemo(() => (order.installmentDetails || []).every((inst) => inst.status === 'Pago'), [order.installmentDetails]);
     const productsList = useMemo(() => {
         const items = order.items || [];
@@ -317,7 +318,7 @@ const CarnetContent = ({ order, settings, pixPayload, productCodeById, deliveryF
                             )}
                             {(order.deliveryFee || 0) > 0 && (
                                 <tr className="border-t">
-                                    <td colSpan={2} className="p-1 text-right text-amber-700">🚚 TAXA DE FRETE:</td>
+                                    <td colSpan={2} className="p-1 text-right text-amber-700">🚚 TAXA DE FRETE (à parte):</td>
                                     <td className="p-1 text-right font-mono text-amber-700">+ {formatCurrency(order.deliveryFee || 0)}</td>
                                     <td className="p-1">
                                         {deliveryFeePaid && (
@@ -333,7 +334,7 @@ const CarnetContent = ({ order, settings, pixPayload, productCodeById, deliveryF
                                 <td className="p-1 text-right font-mono">{formatCurrency(totalPedido)}</td>
                                 <td></td>
                             </tr>
-                            {entrada > 0 && (
+                            {(entrada > 0 || (order.deliveryFee || 0) > 0) && (
                                 <tr className="border-t text-base print:text-sm">
                                     <td colSpan={2} className="p-1 text-right">TOTAL A FINANCIAR:</td>
                                     <td className="p-1 text-right font-mono">{formatCurrency(totalFinanciado)}</td>

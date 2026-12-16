@@ -113,6 +113,10 @@ export async function setFreightPaidAction(id: string, input: FreightPaymentInpu
       });
       if (changed.count !== 1) throw new FreightError('O frete mudou. Atualize a página para conferir.');
       await tx.freightPaymentEvent.create({ data: { freightId: id, actorId: user.id, actorName: user.name, action: amount ? 'PAGAMENTO_REGISTRADO' : 'PAGAMENTO_DESFEITO', details: { ...parsed.data, beforeCents: before, receivedCents: amount } } });
+      // Frete de um pedido: a baixa aqui marca (ou desmarca) "Frete pago" no pedido.
+      if (row.orderNumber) {
+        await tx.order.updateMany({ where: { id: row.orderNumber }, data: { deliveryFeePaid: full } });
+      }
       return listFreights(tx);
     }, { isolationLevel: 'Serializable' });
     revalidatePath('/admin/fretes');
@@ -140,6 +144,9 @@ export async function deleteFreightAction(id: string) {
       if (!freight) throw new FreightError('Frete não encontrado.');
       await tx.freightPaymentEvent.deleteMany({ where: { freightId: id } });
       await tx.freightPayment.delete({ where: { id } });
+      if (freight.orderNumber) {
+        await tx.order.updateMany({ where: { id: freight.orderNumber }, data: { deliveryFeePaid: false } });
+      }
       return listFreights(tx);
     }, { isolationLevel: 'Serializable' });
     revalidatePath('/admin/fretes');

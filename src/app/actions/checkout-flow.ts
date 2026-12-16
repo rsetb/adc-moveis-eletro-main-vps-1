@@ -12,6 +12,7 @@ import { randomInt } from 'node:crypto';
 import { findCustomerByCpf } from '@/lib/customer-lookup';
 import { computeCommission } from '@/lib/commission';
 import { deliveryFeeCents, findDeliveryZone } from '@/lib/delivery-fee';
+import { feeCentsOf, installmentsUntouched, resplitInstallments } from '@/lib/order-freight';
 import { REQUEST_DECIDER_ROLES, assertCanDecideRequest, recordRequestDecision, rejectRequest } from '@/lib/request-decision';
 
 /*
@@ -75,7 +76,8 @@ async function priceOrderFromCatalog(rawItems: unknown, paymentMethod: string, f
     });
 
     const subtotalCents = items.reduce((sum, i) => sum + Math.round(i.price * 100) * i.quantity, 0);
-    // Taxa de entrega somada ao total (e às parcelas do crediário), como no pedido do admin.
+    // Taxa de entrega somada ao TOTAL, mas fora das parcelas: é cobrada à parte e
+    // controlada na tela Fretes.
     const totalCents = subtotalCents + feeCents;
     const now = new Date();
 
@@ -83,8 +85,8 @@ async function priceOrderFromCatalog(rawItems: unknown, paymentMethod: string, f
     let installmentDetails: any[] = [];
     if (paymentMethod === 'Crediário') {
         installments = Math.min(...items.map(i => i.maxInstallments));
-        const base = Math.floor(totalCents / installments);
-        let remainder = totalCents % installments;
+        const base = Math.floor(subtotalCents / installments);
+        let remainder = subtotalCents % installments;
         installmentDetails = Array.from({ length: installments }, (_, idx) => {
             let cents = base;
             if (remainder > 0) { cents++; remainder--; }
@@ -262,6 +264,19 @@ export async function confirmTemporaryOrderAction(tempId: string) {
             }
             // Se o CPF foi cadastrado entre o pedido e a confirmação, não sobrescreve a senha existente.
             if (c && customerData.password) delete customerData.password;
+        }
+
+        // Solicitações feitas quando a taxa entrava nas parcelas: tira a taxa das
+        // parcelas (ela é cobrada à parte, em Fretes). Só se nenhuma parcela foi paga.
+        const feeCents = feeCentsOf(orderData);
+        const insts = Array.isArray(orderData?.installmentDetails) ? orderData.installmentDetails : [];
+        if (feeCents > 0 && insts.length > 0 && installmentsUntouched(insts)) {
+            const sumCents = insts.reduce((s: number, i: any) => s + Math.round(Number(i?.amount || 0) * 100), 0);
+            const financedCents = Math.round((Number(orderData.total || 0) - Number(orderData.downPayment || 0)) * 100);
+            if (Math.abs(sumCents - financedCents) <= 1) {
+                orderData.installmentDetails = resplitInstallments(insts, financedCents - feeCents);
+                orderData.installmentValue = orderData.installmentDetails[0]?.amount || 0;
+            }
         }
 
         // A solicitação só é apagada junto com a criação do pedido, na mesma transação:

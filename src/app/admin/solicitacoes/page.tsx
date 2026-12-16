@@ -451,7 +451,7 @@ function PendingOrdersContent() {
                                     </ScrollArea>
                                     {Number((selectedOrder as any).deliveryFee || 0) > 0 && (
                                         <div className="flex justify-between items-center mt-3 text-sm text-amber-700">
-                                            <span>🚚 Taxa de entrega (já no total)</span>
+                                            <span>🚚 Taxa de entrega (no total, fora das parcelas)</span>
                                             <span>+ {formatCurrency(Number((selectedOrder as any).deliveryFee))}</span>
                                         </div>
                                     )}

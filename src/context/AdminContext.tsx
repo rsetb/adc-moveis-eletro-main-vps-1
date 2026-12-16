@@ -717,7 +717,8 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
         : (subtotal - (Number(projectedOrder.discount || 0)) + (Number(projectedOrder.deliveryFee || 0))));
 
     const downPaymentValue = Number(projectedOrder.downPayment || 0);
-    const totalFinanced = totalBase - downPaymentValue;
+    // A taxa de entrega está no total, mas NÃO nas parcelas: é cobrada à parte (tela Fretes).
+    const totalFinanced = totalBase - downPaymentValue - Number(projectedOrder.deliveryFee || 0);
 
     console.log('[updateOrderDetails] Calculated values', {
       subtotal,
@@ -740,7 +741,6 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
       orderDetails.installments !== undefined ||
       orderDetails.discount !== undefined ||
       orderDetails.downPayment !== undefined ||
-      orderDetails.deliveryFee !== undefined ||
       resetDownPayment ||
       (orderDetails.paymentMethod === 'Crediário' && currentOrder.paymentMethod !== 'Crediário');
 

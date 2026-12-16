@@ -323,7 +323,7 @@ export default function CheckoutForm() {
       if (zone) {
         toast({
           title: "Aviso de Taxa de Entrega",
-          description: `${zone.name}: taxa de ${formatCurrency(zone.fee)} somada ao total do pedido.`,
+          description: `${zone.name}: taxa de ${formatCurrency(zone.fee)}, paga à parte na entrega.`,
         });
       } else {
         toast({
@@ -344,7 +344,8 @@ export default function CheckoutForm() {
 
 
   const total = getCartTotal();
-  // Taxa de entrega somada ao total, como o servidor faz.
+  // Taxa de entrega somada ao total, como o servidor faz, mas FORA das parcelas
+  // (é cobrada à parte, na entrega).
   const finalTotal = Math.round((total + deliveryFee) * 100) / 100;
 
   const orderMaxInstallments = useMemo(() => {
@@ -394,7 +395,7 @@ PRODUTOS:
 ${productsText}
 
 ---------------------------
-${(lastOrder.deliveryFee || 0) > 0 ? `TAXA DE ENTREGA: ${formatCurrency(lastOrder.deliveryFee || 0)}\n` : ''}TOTAL DA COMPRA: ${formatCurrency(lastOrder.total)}
+${(lastOrder.deliveryFee || 0) > 0 ? `TAXA DE ENTREGA: ${formatCurrency(lastOrder.deliveryFee || 0)} (paga à parte na entrega)\n` : ''}TOTAL DA COMPRA: ${formatCurrency(lastOrder.total)}
 FORMA DE PAGAMENTO: ${lastOrder.paymentMethod}
 CONDIÇÃO SUGERIDA: ${lastOrder.paymentMethod === 'Crediário' ? `Até ${finalMaxInstallments}x` : '-'}
  
@@ -495,7 +496,7 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
               <Separator />
               {(lastOrder.deliveryFee || 0) > 0 && (
                 <div className="flex justify-between text-sm text-amber-700">
-                  <span>Taxa de entrega</span>
+                  <span>Taxa de entrega (paga na entrega)</span>
                   <span>+ {formatCurrency(lastOrder.deliveryFee || 0)}</span>
                 </div>
               )}
@@ -600,7 +601,7 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
 
     const installmentDetails = (() => {
       if (!isCrediario || finalInstallments <= 0) return [];
-      const totalInCents = Math.round(finalTotal * 100);
+      const totalInCents = Math.round(total * 100); // parcelas sem a taxa de entrega
       const baseInstallmentValueInCents = Math.floor(totalInCents / finalInstallments);
       let remainderInCents = totalInCents % finalInstallments;
 
@@ -790,7 +791,7 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
             <div className="flex items-start gap-2 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5">
               <span className="mt-0.5">🚚</span>
               <span>
-                <strong>Taxa de entrega</strong> ({deliveryZone?.name ?? 'Entrega'}): <strong>{formatCurrency(deliveryFee)}</strong>, já somada ao total.
+                <strong>Taxa de entrega</strong> ({deliveryZone?.name ?? 'Entrega'}): <strong>{formatCurrency(deliveryFee)}</strong>, somada ao total e paga à parte na entrega (não entra nas parcelas).
               </span>
             </div>
           )}
@@ -822,7 +823,7 @@ Confirmação de Entrega: O pedido será enviado para o endereço acima.${vencTe
               <span className="text-lg leading-none mt-0.5">⚠️</span>
               <p className="text-sm">
                 <strong>Atenção:</strong> Na entrega do produto, você deverá pagar a entrada no valor de{' '}
-                <strong>{formatCurrency(finalTotal / maxAllowedInstallments)}</strong>{' '}
+                <strong>{formatCurrency(total / maxAllowedInstallments)}</strong>{' '}
                 (equivalente ao valor de 1 parcela).
               </p>
             </div>

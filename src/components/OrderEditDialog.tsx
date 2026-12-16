@@ -289,7 +289,7 @@ export function OrderEditDialog({ open, onOpenChange, order, onOrderUpdated }: O
         if (!order || !user || isDeliveryFeeUpdating) return;
         setIsDeliveryFeeUpdating(true);
         try {
-            await updateOrderDetails(order.id, { deliveryFee: 0, deliveryFeePaid: false }, auditLogAction, user);
+            await updateOrderDetails(order.id, { deliveryFee: 0 }, auditLogAction, user);
         } finally {
             setIsDeliveryFeeUpdating(false);
         }
@@ -643,22 +643,22 @@ export function OrderEditDialog({ open, onOpenChange, order, onOrderUpdated }: O
                                                         size="icon"
                                                         className="h-6 w-6 text-destructive"
                                                         onClick={handleResetDeliveryFee}
-                                                        disabled={isDeliveryFeeUpdating || !canEditDiscountAndDownPayment}
+                                                        disabled={isDeliveryFeeUpdating || !canEditDiscountAndDownPayment || !!order.deliveryFeePaid}
+                                                        title={order.deliveryFeePaid ? 'Frete já pago em Fretes' : 'Remover taxa'}
                                                     >
                                                         <Undo2 className="h-4 w-4" />
                                                     </Button>
                                                 </div>
                                             </div>
-                                            {/* A taxa está no total e é paga junto com as parcelas (ou à vista).
-                                                O antigo "Marcar como Pago" não lançava no caixa nem abatia das
-                                                parcelas: o cliente podia pagar a taxa duas vezes. */}
+                                            {/* A taxa está no total, mas fora das parcelas: é cobrada à parte e
+                                                lançada na tela Fretes, onde se dá baixa quando o cliente paga. */}
                                             {order.deliveryFeePaid ? (
                                                 <span className="inline-flex items-center gap-1 text-xs text-green-600 font-semibold">
-                                                    <CheckCircle2 className="h-3.5 w-3.5" /> Frete pago (marcado antes)
+                                                    <CheckCircle2 className="h-3.5 w-3.5" /> Frete pago
                                                 </span>
                                             ) : (
                                                 <span className="text-xs text-muted-foreground">
-                                                    Incluída no total e nas parcelas.
+                                                    Fora das parcelas. Lançada em Fretes: dê baixa lá quando o cliente pagar.
                                                 </span>
                                             )}
                                         </div>

@@ -12,6 +12,7 @@ import { notifyChange } from '@/lib/change-notifier';
 import { getSession } from '@/lib/session';
 import { requireSession, requireStaff, requireAdmin } from '@/lib/auth-guard';
 import { deductStock, restoreStock } from '@/lib/stock';
+import { syncOrderFreight } from '@/lib/order-freight';
 
 // Helper to adjust stock in a transaction (desconto atômico + histórico: ver lib/stock.ts)
 async function adjustStock(
@@ -640,7 +641,8 @@ const UPDATABLE_ORDER_FIELDS = [
     'attachments', 'sellerId', 'sellerName', 'commission',
     'commissionDate', 'commissionPaid', 'isCommissionManual',
     'observations', 'source', 'createdById', 'createdByName',
-    'createdByRole', 'createdIp', 'deliveryFeePaid'
+    'createdByRole', 'createdIp'
+    // 'deliveryFeePaid' não: o frete pago é marcado pela baixa na tela Fretes.
 ];
 
 // Update Order Details (General) - Only sends valid, updatable fields to Prisma
@@ -677,6 +679,12 @@ export async function updateOrderDetailsAction(orderId: string, data: Record<str
             if (data[field] !== undefined) {
                 updateData[field] = data[field];
             }
+        }
+
+        if (updateData.deliveryFee !== undefined) {
+            const fee = Number(updateData.deliveryFee);
+            if (!Number.isFinite(fee) || fee < 0 || fee > 1_000_000) throw new Error('Taxa de frete inválida.');
+            updateData.deliveryFee = Math.round(fee * 100) / 100;
         }
 
         // Ensure firstDueDate is stored as string (schema is String?)
@@ -730,10 +738,17 @@ export async function updateOrderDetailsAction(orderId: string, data: Record<str
                 }
             }
 
-            return await tx.order.update({
+            const saved = await tx.order.update({
                 where: { id: orderId },
                 data: updateData,
             });
+
+            // Taxa de entrega mudou: cria, ajusta ou remove o lançamento em Fretes
+            // (onde se dá baixa quando o cliente paga).
+            if (updateData.deliveryFee !== undefined && Number(updateData.deliveryFee) !== Number(existing.deliveryFee || 0)) {
+                await syncOrderFreight(tx as any, saved as any, { id: session.userId, name: session.name });
+            }
+            return saved;
         });
 
         console.log('[updateOrderDetailsAction] Success! Updated fields:', Object.keys(updateData));

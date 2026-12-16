@@ -4,6 +4,7 @@ import { notifyChange } from '@/lib/change-notifier';
 import { allocateNextCustomerCode, normalizeCustomerCodeInput } from '@/lib/customer-code';
 import { matchCpf, matchName, matchPhoneTail } from '@/lib/customer-match';
 import { deductStock, type StockActor } from '@/lib/stock';
+import { syncOrderFreight } from '@/lib/order-freight';
 
 /*
  * Criação do pedido definitivo — USO EXCLUSIVO NO SERVIDOR.
@@ -232,6 +233,14 @@ export async function createOrderRecord(orderData: any, customerData: any, optio
                     updatedAt: new Date(),
                 }
             });
+
+            // Taxa de entrega: lançada em Fretes (é cobrada à parte, fora das parcelas).
+            if (Number(orderToSave.deliveryFee || 0) > 0) {
+                await syncOrderFreight(tx as any, { ...orderToSave, customer: customerSnapshot, date: serverNow }, {
+                    id: options.actor?.id || 'sistema',
+                    name: options.actor?.name || 'Sistema',
+                });
+            }
 
             return { success: true, orderId: orderData.id, customerLinked: !!linkedCustomer };
         });

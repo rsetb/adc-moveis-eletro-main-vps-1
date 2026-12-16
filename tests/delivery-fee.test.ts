@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findDeliveryZone, sanitizeDeliveryZones, deliveryFeeCents } from '../src/lib/delivery-fee';
+import { resplitInstallments, installmentsUntouched } from '../src/lib/order-freight';
 
 const zone = (name: string, fee: number) => ({ name, fee, keywords: [], cepPrefixes: [] });
 
@@ -39,4 +40,14 @@ test('Taxa: limpeza ao salvar arredonda centavos e refaz as palavras-chave', () 
     assert.deepEqual(z.cepPrefixes, []);
     assert.equal(z.notice, 'A partir de 01/11');
     assert.equal(deliveryFeeCents(z), 2056);
+});
+
+test('Taxa: parcelas refeitas sem a taxa (R$ 4.210 com R$ 30 de frete em 11x)', () => {
+    const insts = Array.from({ length: 11 }, (_, i) => ({ installmentNumber: i + 1, dueDate: `d${i}`, amount: 382.73, status: 'Pendente', paidAmount: 0, payments: [] }));
+    assert.equal(installmentsUntouched(insts), true);
+    const fixed = resplitInstallments(insts, 418000);
+    assert.equal(fixed.reduce((s, i) => s + Math.round(i.amount * 100), 0), 418000);
+    assert.equal(fixed[0].amount, 380);
+    assert.equal(fixed[10].dueDate, 'd10');
+    assert.equal(installmentsUntouched([{ status: 'Pendente', paidAmount: 10 }]), false);
 });
